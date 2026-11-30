@@ -1,0 +1,61 @@
+"use client";
+
+import type { ReactNode } from "react";
+
+import type { ApiError } from "@/lib/api";
+
+/** Placeholder blocks shown while data loads. */
+export function LoadingState({ label = "Loading…", rows = 3 }: { label?: string; rows?: number }) {
+  return (
+    <div className="state" role="status" aria-live="polite">
+      <span className="visually-hidden">{label}</span>
+      {Array.from({ length: rows }, (_, i) => (
+        <div key={i} className="skeleton" aria-hidden="true" />
+      ))}
+    </div>
+  );
+}
+
+/** Explains that there is nothing to show yet and what to do next. */
+export function EmptyState({
+  title,
+  children,
+  action,
+}: {
+  title: string;
+  children?: ReactNode;
+  action?: ReactNode;
+}) {
+  return (
+    <div className="state state-empty">
+      <h3>{title}</h3>
+      {children ? <p>{children}</p> : null}
+      {action}
+    </div>
+  );
+}
+
+/** Shows an API error with its message and a retry button. */
+export function ErrorState({ error, onRetry }: { error: ApiError; onRetry?: () => void }) {
+  return (
+    <div className="state state-error" role="alert">
+      <h3>{error.status === 0 ? "Can't reach the API" : "Something went wrong"}</h3>
+      <p>{error.message}</p>
+      {error.details.length > 0 ? (
+        <ul className="error-details">
+          {error.details.map((detail, i) => (
+            <li key={i}>
+              {detail.field ? <code>{detail.field}</code> : null}{" "}
+              {detail.message ?? detail.reason}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {onRetry ? (
+        <button type="button" className="button" onClick={onRetry}>
+          Try again
+        </button>
+      ) : null}
+    </div>
+  );
+}
