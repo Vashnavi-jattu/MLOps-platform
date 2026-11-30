@@ -51,10 +51,21 @@ dataset:
 training:
   task: classification
   test_size: 0.2
+  validation_size: 0.2
   random_seed: 42
   models:
     - logistic_regression
     - random_forest
+  hyperparameters:            # optional; defaults shown
+    logistic_regression:
+      C: 1.0
+      max_iter: 1000
+      class_weight: null      # or balanced
+    random_forest:
+      n_estimators: 200
+      max_depth: null
+      min_samples_leaf: 1
+      class_weight: null      # balanced or balanced_subsample
 
 tracking:
   experiment_name: iranian-churn
@@ -75,13 +86,15 @@ registry:
 | `dataset.target` | string | Required | Must name a column present in the loaded dataset. |
 | `training.task` | enum | Required; initially `classification` | Only supported tasks are accepted. MVP supports binary classification. |
 | `training.test_size` | float | Default `0.2` | Strictly greater than `0` and less than `1`; split must leave sufficient examples in each partition. |
+| `training.validation_size` | float | Default `0.2` | Fraction of the full dataset held out for validation; `0` disables it. `test_size + validation_size` must be less than `1`. |
 | `training.random_seed` | integer | Default `42` | Passed to stochastic splitting/models for reproducibility. |
 | `training.models` | list of model identifiers | Default baseline pair | Non-empty; identifiers must be supported by the installed version. |
+| `training.hyperparameters` | mapping | Optional; defaults above | Allowlisted keys per model with range checks; unknown keys are rejected. |
 | `tracking.experiment_name` | string | Defaults to `project.name` | Non-empty MLflow experiment name. |
 | `tracking.tracking_uri` | string | Defaults to `http://localhost:5001` (the Docker Compose MLflow port) | Non-empty tracking location; credentials are supplied separately. |
 | `registry.model_name` | string | Defaults to `project.name` | Non-empty registered model name. |
 
-Exact model hyperparameter schemas, categorical/numeric column overrides, and remote credential configuration are deferred until a supported use case requires them.
+Categorical/numeric column overrides, additional hyperparameters, and remote credential configuration are deferred until a supported use case requires them.
 
 ## Core domain structures
 

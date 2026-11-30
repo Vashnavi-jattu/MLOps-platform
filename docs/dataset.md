@@ -47,10 +47,11 @@ The source says the feature values summarize the first nine months and the
 churn label is measured at the end of month twelve, with a three-month gap.
 This timing should be preserved when describing the data and its limitations.
 Because the records do not provide a per-customer event date for splitting,
-the initial experiment will use a **stratified random 80/20 train/test split**
-with random seed **42**. Stratification keeps the target proportions similar
-between the two partitions. MF-011 will implement this policy; this document
-records the decision only.
+the initial experiment holds out a **stratified random 20% test split** with
+random seed **42**, then carves a stratified **20% validation split** (of the
+full dataset) from the remainder, giving 60/20/20 train/validation/test. The
+test rows are chosen first, so changing `validation_size` never changes them.
+MF-011 implements this policy in `mlops_platform.preprocessing`.
 
 ## Getting the file
 

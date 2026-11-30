@@ -6,11 +6,18 @@ The platform is planned to include a Python CLI, a FastAPI control API, and a Ne
 
 ## Project status
 
-This repository is at the planning and foundation stage. The product specification is drafted in [`docs/product-specification.md`](docs/product-specification.md). The Python package scaffold (MF-004), local quality checks (MF-005), typed YAML configuration (MF-006), and structured logging (MF-007) are implemented. MF-008 adds Makefile shortcuts and a GitHub Actions workflow; the remote workflow still needs its first run on GitHub. The implementation backlog contains 80 user stories, MF-001 through MF-080. The initial dataset is described in [`docs/dataset.md`](docs/dataset.md). A feature is considered implemented only after it works and has been verified; roadmap entries are not claims of existing functionality.
+The product specification is drafted in [`docs/product-specification.md`](docs/product-specification.md). User stories MF-004 through MF-020 are implemented and verified locally:
+
+- **Foundation (MF-004–MF-010):** package scaffold, Ruff/mypy/pytest/pre-commit, typed YAML configuration, structured logging, Makefile and CI, the Iranian Churn dataset, and dataset schema validation.
+- **Baseline ML pipeline (MF-011–MF-014):** stratified train/validation/test splits, a leakage-safe scikit-learn preprocessing pipeline, logistic regression and random forest with configurable seed and hyperparameters, held-out metrics, and reloadable model bundles with dataset SHA256 and a dependency snapshot.
+- **Experiment tracking (MF-015–MF-019):** a Docker Compose MLflow server backed by PostgreSQL and an S3-compatible store (SeaweedFS, because MinIO images are no longer public), persistence across restarts, per-run parameters, metrics, duration, status, lineage, and evaluation artifacts, plus run comparison and artifact restore.
+- **Model registry (MF-020):** finished runs can be registered as MLflow model versions that keep their source run ID.
+
+The CLI currently provides `config validate` and `data validate`; `init`, `train`, `runs`, and `models` commands are planned in MF-025–MF-027. The backlog contains 80 user stories, MF-001 through MF-080, tracked as GitHub issues. A feature is considered implemented only after it works and has been verified; roadmap entries are not claims of existing functionality.
 
 ## Development plan
 
-Work through one user story at a time, in dependency order. **MF-009 documents the initial dataset, and MF-010 adds checks for that dataset before training.** The earlier stories establish the product plan, architecture, package foundation, configuration, logging, and local quality workflow. Dataset details are in [`docs/dataset.md`](docs/dataset.md).
+Work through one user story at a time, in dependency order. Dataset details are in [`docs/dataset.md`](docs/dataset.md); the tracking stack, training runs, comparison, and registration are described in [`docs/experiment-tracking.md`](docs/experiment-tracking.md).
 
 ### Phase 1 goal
 
@@ -46,7 +53,13 @@ mlops config validate examples/mlops.yaml
 
 The dataset path is resolved relative to the configuration file. This command validates the configuration structure; it does not inspect or train on the dataset contents.
 
-After placing the CSV at the configured path, check its data with:
+Download the CSV to the configured path (`examples/data/iranian_churn.csv`) and check it:
+
+```bash
+make data
+```
+
+Then validate its contents with:
 
 ```bash
 mlops data validate examples/mlops.yaml
@@ -55,6 +68,16 @@ mlops data validate examples/mlops.yaml
 This checks the selected Iranian Churn schema. It does not train a model or
 make every dataset type compatible; support for additional dataset schemas can
 be added in later stories.
+
+### Track experiments
+
+```bash
+make services-up                  # MLflow on http://localhost:5001
+make services-check
+python scripts/compare_experiments.py examples/mlops.yaml
+```
+
+See [`docs/experiment-tracking.md`](docs/experiment-tracking.md) for what each run records, persistence checks, and model registration.
 
 ### Logs and errors
 

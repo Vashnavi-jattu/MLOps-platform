@@ -48,3 +48,66 @@ all tracking data; only use it when that is what you want.
 Unit tests use a temporary SQLite tracking store
 (`sqlite:///<tmp>/mlflow.db`), so `make test` does not need the Compose stack.
 Any `tracking.tracking_uri` that MLflow accepts works the same way.
+
+## What each training run records (MF-017, MF-018)
+
+`mlops_platform.training.run_training(config, config_path=...)` trains every
+model in `training.models` and creates one MLflow run per model, grouped by
+an `mlops.session_id` tag. (The `mlops train` command arrives in MF-026; until
+then call the core service from Python or use the script below.)
+
+| Kind | Recorded |
+| --- | --- |
+| Parameters | `model`, `random_seed`, `test_size`, `validation_size`, `target`, `train_rows`, and every `model.<hyperparameter>` |
+| Metrics | `validation_*` and `test_*` precision, recall, F1, ROC-AUC, row count; `duration_seconds` |
+| Status | MLflow run status (`FINISHED`/`FAILED`) and `mlops.status`; failures record only `mlops.error_type` |
+| Lineage tags | `mlops.git_sha`, `mlops.git_dirty`, `mlops.dataset_sha256`, `mlops.dataset_path`, `mlops.random_seed`, `mlops.python_version`, `mlops.model_uri` |
+| Artifacts | `evaluation/` confusion matrices and ROC curve (JSON + PNG), `lineage/environment.json`, `lineage/mlops.yaml`, `bundle/` (MF-014 joblib pipeline, metadata, requirements) |
+| Model | The sklearn pipeline as an MLflow logged model with signature and input example (`models:/<model_id>`, stored in `mlops.model_uri`) |
+
+The Git SHA is the commit of the MLOPs code that trained the model; a
+`git_dirty` of `true` means tracked files had uncommitted changes.
+
+## Compare runs and restore artifacts (MF-019)
+
+```bash
+make services-up
+make data
+python scripts/compare_experiments.py examples/mlops.yaml
+```
+
+The script trains the configured models twice (config hyperparameters, then a
+regularized class-balanced variant), prints every run in the experiment
+ranked by `test_roc_auc`, and restores each new run's MLflow model and bundle,
+checking that both reproduce the logged test metrics. In the UI, select runs
+in the experiment and choose **Compare** to see parameters and metrics side by
+side. From Python, use `mlops_platform.experiments.list_runs`,
+`format_comparison`, `restore_model`, and `restore_bundle`.
+
+## Register a run (MF-020)
+
+```python
+from mlops_platform.config import load_config
+from mlops_platform.experiments import list_runs
+from mlops_platform.registry import register_run
+
+config = load_config("examples/mlops.yaml")
+best = list_runs(config.tracking.tracking_uri, config.tracking.experiment_name)[0]
+version = register_run(
+    config.tracking.tracking_uri, best.run_id, config.registry.model_name
+)
+print(version.name, version.version, version.source_run_id)
+```
+
+Only runs that finished successfully and logged a model can be registered.
+Each version keeps its source run ID (MLflow's `run_id` and the
+`mlops.source_run_id` tag). CLI commands for runs and models arrive in MF-027.
+
+## Known limitations
+
+- The published dataset has 300 exact duplicate rows, which can appear in
+  both training and held-out partitions and slightly inflate held-out scores
+  (see `docs/dataset.md`).
+- Models are saved with cloudpickle/joblib; only load models from a tracking
+  server you trust.
+- The local stack has no authentication and binds to localhost only.
