@@ -39,12 +39,15 @@ export function EmptyState({
 export function ErrorState({ error, onRetry }: { error: ApiError; onRetry?: () => void }) {
   return (
     <div className="state state-error" role="alert">
-      <h3>{error.status === 0 ? "Can't reach the API" : "Something went wrong"}</h3>
+      <h3>{errorTitle(error)}</h3>
       <p>{error.message}</p>
       {error.details.length > 0 ? (
         <ul className="error-details">
           {error.details.map((detail, i) => (
             <li key={i}>
+              {detail.passed === undefined ? null : (
+                <strong>{detail.passed ? "Pass" : "Fail"}: </strong>
+              )}
               {detail.field ? <code>{detail.field}</code> : null}{" "}
               {detail.message ?? detail.reason}
             </li>
@@ -58,4 +61,12 @@ export function ErrorState({ error, onRetry }: { error: ApiError; onRetry?: () =
       ) : null}
     </div>
   );
+}
+
+function errorTitle(error: ApiError): string {
+  if (error.status === 0) return "Can't reach the API";
+  if (error.code === "quality_gate_failed") return "Promotion rejected by quality gates";
+  if (error.status === 404) return "Not found";
+  if (error.status === 422) return "Please fix the highlighted problems";
+  return "Something went wrong";
 }

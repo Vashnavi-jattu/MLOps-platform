@@ -6,7 +6,7 @@ place.
 """
 
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -134,9 +134,20 @@ def list_model_versions(
 ) -> list[ModelVersionDetails]:
     """Every version of a registered model, newest first (MF-021)."""
     client = _client(tracking_uri)
-    _require_model(client, model_name)
+    model = _require_model(client, model_name)
+    # Search results from a tracking server omit aliases, so take them from
+    # the registered model instead.
+    aliases_by_version: dict[str, list[str]] = {}
+    for alias, version in (model.aliases or {}).items():
+        aliases_by_version.setdefault(str(version), []).append(alias)
     versions = client.search_model_versions(f"name='{_quote(model_name)}'")
-    details = [_details(client, version) for version in versions]
+    details = [
+        replace(
+            _details(client, version),
+            aliases=sorted(aliases_by_version.get(str(version.version), [])),
+        )
+        for version in versions
+    ]
     return sorted(details, key=lambda item: int(item.version), reverse=True)
 
 

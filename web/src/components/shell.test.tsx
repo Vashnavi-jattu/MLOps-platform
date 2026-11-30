@@ -56,3 +56,16 @@ describe("states", () => {
     expect(screen.getByText("Can't reach the API")).toBeInTheDocument();
   });
 });
+
+describe("quality gate errors", () => {
+  it("labels each gate check as pass or fail", () => {
+    const error = new ApiError("Version 2 failed", 409, "quality_gate_failed", [
+      { name: "schema", passed: true, reason: "Signature matches.", message: undefined as unknown as string },
+      { name: "min:test_f1", passed: false, reason: "test_f1 too low.", message: undefined as unknown as string },
+    ]);
+    render(<ErrorState error={error} />);
+    expect(screen.getByText("Promotion rejected by quality gates")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("Fail: test_f1 too low.");
+    expect(screen.getByRole("alert")).toHaveTextContent("Pass: Signature matches.");
+  });
+});
