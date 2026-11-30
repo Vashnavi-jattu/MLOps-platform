@@ -582,6 +582,40 @@ def serve(
         )
 
 
+# ------------------------------------------------------------ api (MF-035)
+
+
+@app.command(
+    "api",
+    epilog=_examples(
+        "mlops api",
+        "MLOPS_CORS_ORIGINS=http://localhost:3000 mlops api --port 8000",
+    ),
+)
+def api_server(
+    host: Annotated[str, typer.Option(help="Interface to bind.")] = "127.0.0.1",
+    port: Annotated[int, typer.Option(min=1, max=65535, help="Port.")] = 8000,
+    tracking_uri: Annotated[
+        str,
+        typer.Option(envvar="MLOPS_TRACKING_URI", help="MLflow tracking server."),
+    ] = "http://localhost:5001",
+) -> None:
+    """Run the control REST API (OpenAPI docs at /docs)."""
+    import os
+
+    import uvicorn
+
+    with _cli_operation():
+        os.environ["MLOPS_TRACKING_URI"] = tracking_uri
+        uvicorn.run(
+            "mlops_platform.api.app:app_from_env",
+            factory=True,
+            host=host,
+            port=port,
+            log_level="info",
+        )
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the CLI and return 0 on success.
 

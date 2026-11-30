@@ -1,0 +1,263 @@
+"""Deployment management with a pluggable runtime backend (MF-035, MF-036).
+
+``DeploymentService`` owns the lifecycle rules (only registered versions are
+deployed, status reflects real health) and records every deployment in the
+platform store. ``DockerBackend`` runs each deployment as a container of the
+inference image; a Kubernetes backend can implement the same protocol later.
+"""
+
+import json
+import os
+import socket
+import subprocess
+import time
+import urllib.error
+import urllib.request
+from dataclasses import dataclass
+from typing import Any, Protocol
+
+from mlops_platform.errors import LifecycleError, MLOPsError, ServiceUnavailableError
+from mlops_platform.registry import get_model_version
+from mlops_platform.store import DeploymentRecord, PlatformStore
+
+
+class DeploymentError(MLOPsError):
+    code = "deployment_failed"
+    exit_code = 3
+
+
+@dataclass(frozen=True)
+class DeploymentSpec:
+    deployment_id: str
+    model_name: str
+    model_version: str
+    port: int
+
+
+@dataclass(frozen=True)
+class StartedDeployment:
+    container_name: str
+    endpoint: str
+
+
+class DeploymentBackend(Protocol):
+    def start(self, spec: DeploymentSpec) -> StartedDeployment: ...
+
+    def is_running(self, container_name: str) -> bool: ...
+
+    def stop(self, container_name: str) -> None: ...
+
+
+@dataclass(frozen=True)
+class DockerSettings:
+    """Where deployments run. Defaults match docker-compose.yml."""
+
+    image: str = "mlops-serving:0.1.0"
+    network: str = "mlops_default"
+    # The tracking URI as seen from inside the deployment container.
+    tracking_uri: str = "http://mlflow:5000"
+
+    @classmethod
+    def from_env(cls) -> "DockerSettings":
+        return cls(
+            image=os.environ.get("MLOPS_SERVING_IMAGE", cls.image),
+            network=os.environ.get("MLOPS_DOCKER_NETWORK", cls.network),
+            tracking_uri=os.environ.get("MLOPS_DEPLOY_TRACKING_URI", cls.tracking_uri),
+        )
+
+
+class DockerBackend:
+    """Run deployments with the Docker CLI."""
+
+    def __init__(self, settings: DockerSettings | None = None) -> None:
+        self.settings = settings or DockerSettings.from_env()
+
+    def start(self, spec: DeploymentSpec) -> StartedDeployment:
+        name = f"mlops-deploy-{spec.deployment_id}"
+        self._docker(
+            "run",
+            "--detach",
+            "--name",
+            name,
+            "--network",
+            self.settings.network,
+            "--publish",
+            f"127.0.0.1:{spec.port}:8080",
+            "--label",
+            f"mlops.deployment_id={spec.deployment_id}",
+            "--restart",
+            "unless-stopped",
+            "--env",
+            f"MLOPS_TRACKING_URI={self.settings.tracking_uri}",
+            "--env",
+            f"MLOPS_MODEL_NAME={spec.model_name}",
+            "--env",
+            f"MLOPS_MODEL_VERSION={spec.model_version}",
+            self.settings.image,
+        )
+        return StartedDeployment(name, f"http://127.0.0.1:{spec.port}")
+
+    def is_running(self, container_name: str) -> bool:
+        try:
+            output = self._docker(
+                "inspect", "--format", "{{.State.Running}}", container_name
+            )
+        except DeploymentError:
+            return False
+        return output.strip() == "true"
+
+    def stop(self, container_name: str) -> None:
+        try:
+            self._docker("rm", "--force", container_name)
+        except DeploymentError:
+            pass  # Already gone.
+
+    @staticmethod
+    def _docker(*args: str) -> str:
+        try:
+            completed = subprocess.run(
+                ["docker", *args],
+                capture_output=True,
+                text=True,
+                timeout=120,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise DeploymentError("Docker is not available.") from exc
+        if completed.returncode != 0:
+            # Docker's own message names images/containers, not secrets.
+            message = completed.stderr.strip().splitlines()[-1:] or ["unknown error"]
+            raise DeploymentError(f"Docker {args[0]} failed: {message[0][:300]}")
+        return completed.stdout
+
+
+class DeploymentService:
+    def __init__(
+        self,
+        store: PlatformStore,
+        backend: DeploymentBackend,
+        tracking_uri: str,
+    ) -> None:
+        self.store = store
+        self.backend = backend
+        self.tracking_uri = tracking_uri
+
+    def deploy(
+        self, model_name: str, model_version: str, port: int | None = None
+    ) -> DeploymentRecord:
+        """Start serving a registered version; returns the 'starting' record."""
+        details = get_model_version(self.tracking_uri, model_name, model_version)
+        if details.status != "READY":
+            raise LifecycleError(
+                f"{model_name} v{model_version} is {details.status}, not READY."
+            )
+        record = self.store.create_deployment(model_name, str(model_version))
+        chosen_port = port or _free_port()
+        try:
+            started = self.backend.start(
+                DeploymentSpec(record.id, model_name, str(model_version), chosen_port)
+            )
+        except MLOPsError as exc:
+            self.store.update_deployment(record.id, status="failed", error=str(exc))
+            raise
+        return self.store.update_deployment(
+            record.id,
+            status="starting",
+            endpoint=started.endpoint,
+            container_name=started.container_name,
+            port=chosen_port,
+        )
+
+    def refresh(self, deployment_id: str) -> DeploymentRecord:
+        """Update status from the container and the service's /ready."""
+        record = self.store.get_deployment(deployment_id)
+        if record.status in ("stopped", "failed") or not record.container_name:
+            return record
+        if not self.backend.is_running(record.container_name):
+            return self.store.update_deployment(
+                deployment_id, status="failed", error="The container is not running."
+            )
+        ready = _get_json(f"{record.endpoint}/ready")
+        if ready is not None and ready[0] == 200:
+            if record.status != "healthy":
+                return self.store.update_deployment(
+                    deployment_id, status="healthy", error=None
+                )
+            return record
+        if ready is not None and ready[0] == 503 and record.status == "healthy":
+            return self.store.update_deployment(
+                deployment_id, status="failed", error="The model is not ready."
+            )
+        if ready is not None and ready[0] == 503:
+            message = ready[1].get("error", {}).get("message")
+            # A model that failed to load will not recover by waiting.
+            if message and "loading" not in message:
+                return self.store.update_deployment(
+                    deployment_id, status="failed", error=message
+                )
+        return record
+
+    def wait_until_healthy(
+        self, deployment_id: str, timeout: float = 120, interval: float = 1.0
+    ) -> DeploymentRecord:
+        deadline = time.monotonic() + timeout
+        record = self.refresh(deployment_id)
+        while record.status == "starting" and time.monotonic() < deadline:
+            time.sleep(interval)
+            record = self.refresh(deployment_id)
+        return record
+
+    def stop(self, deployment_id: str) -> DeploymentRecord:
+        record = self.store.get_deployment(deployment_id)
+        if record.container_name:
+            self.backend.stop(record.container_name)
+        return self.store.update_deployment(deployment_id, status="stopped")
+
+    def predict(self, deployment_id: str, payload: dict[str, Any]) -> tuple[int, Any]:
+        """Forward a prediction request; returns (HTTP status, JSON body)."""
+        record = self.refresh(deployment_id)
+        if record.status != "healthy" or not record.endpoint:
+            raise LifecycleError(
+                f"Deployment '{deployment_id}' is {record.status}; it must be "
+                "healthy to predict."
+            )
+        result = _post_json(f"{record.endpoint}/predict", payload)
+        if result is None:
+            raise ServiceUnavailableError(
+                f"Deployment '{deployment_id}' did not respond."
+            )
+        return result
+
+
+def _free_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port: int = sock.getsockname()[1]
+        return port
+
+
+def _get_json(url: str) -> tuple[int, Any] | None:
+    return _request(urllib.request.Request(url))
+
+
+def _post_json(url: str, payload: dict[str, Any]) -> tuple[int, Any] | None:
+    request = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode(),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    return _request(request)
+
+
+def _request(request: urllib.request.Request) -> tuple[int, Any] | None:
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            return response.status, json.loads(response.read() or b"null")
+    except urllib.error.HTTPError as error:
+        try:
+            return error.code, json.loads(error.read() or b"null")
+        except ValueError:
+            return error.code, None
+    except (OSError, ValueError):
+        return None
