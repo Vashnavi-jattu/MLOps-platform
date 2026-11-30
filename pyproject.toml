@@ -9,6 +9,7 @@ description = "A self-service platform for the machine-learning lifecycle."
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+    "fastapi>=0.115",
     "matplotlib>=3.8",
     "mlflow>=2.17",
     "pandas>=2.1",
@@ -16,10 +17,11 @@ dependencies = [
     "PyYAML>=6",
     "scikit-learn>=1.4",
     "typer>=0.12",
+    "uvicorn>=0.30",
 ]
 
 [project.optional-dependencies]
-dev = ["mypy", "pandas-stubs", "pre-commit", "pytest", "ruff", "types-PyYAML"]
+dev = ["httpx", "mypy", "pandas-stubs", "pre-commit", "pytest", "ruff", "types-PyYAML"]
 
 [project.scripts]
 mlops = "mlops_platform.cli:main"

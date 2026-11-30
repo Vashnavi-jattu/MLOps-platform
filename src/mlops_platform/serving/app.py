@@ -1,0 +1,240 @@
+"""FastAPI inference service (MF-031, MF-032).
+
+Endpoints:
+
+- ``POST /predict``: validate instances against the model signature and
+  return labels and churn probabilities.
+- ``GET /health``: the process is alive (always 200 while it runs).
+- ``GET /ready``: 200 once the pinned model is loaded, otherwise 503.
+- ``GET /metadata``: the immutable model name, version, run ID, and inputs.
+
+Configuration comes from environment variables (see ``ServingSettings``), so
+the same image can serve any compatible registered model.
+"""
+
+import logging
+import os
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from typing import Any
+from uuid import uuid4
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, create_model
+
+from mlops_platform import __version__
+from mlops_platform.errors import MLOPsError
+from mlops_platform.serving.model_loader import (
+    LoadedModel,
+    ModelReference,
+    load_registered_model,
+)
+
+logger = logging.getLogger(__name__)
+MAX_INSTANCES = 1000
+
+
+@dataclass(frozen=True)
+class ServingSettings:
+    tracking_uri: str
+    reference: ModelReference
+
+    @classmethod
+    def from_env(cls) -> "ServingSettings":
+        name = os.environ.get("MLOPS_MODEL_NAME", "")
+        if not name:
+            raise MLOPsError("Set MLOPS_MODEL_NAME to the registered model to serve.")
+        return cls(
+            tracking_uri=os.environ.get("MLOPS_TRACKING_URI", "http://localhost:5001"),
+            reference=ModelReference(
+                name=name,
+                version=os.environ.get("MLOPS_MODEL_VERSION") or None,
+                alias=os.environ.get("MLOPS_MODEL_ALIAS") or None,
+            ),
+        )
+
+
+class Prediction(BaseModel):
+    label: int | str | bool
+    probability: float | None = Field(
+        description="Probability of the positive class, when the model supports it."
+    )
+
+
+class PredictResponse(BaseModel):
+    predictions: list[Prediction]
+    model_name: str
+    model_version: str
+    run_id: str
+    request_id: str
+
+
+class ServiceState:
+    """What the service knows about its model; filled in at start-up."""
+
+    def __init__(self) -> None:
+        self.model: LoadedModel | None = None
+        self.load_error: str | None = None
+        self.request_model: type[BaseModel] | None = None
+
+
+def create_app(loader: Callable[[], LoadedModel] | None = None) -> FastAPI:
+    """Build the app. ``loader`` defaults to reading ServingSettings from env."""
+    state = ServiceState()
+
+    def default_loader() -> LoadedModel:
+        settings = ServingSettings.from_env()
+        return load_registered_model(settings.tracking_uri, settings.reference)
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        try:
+            state.model = (loader or default_loader)()
+            state.request_model = _request_model(state.model)
+            logger.info("Model loaded")
+        except MLOPsError as exc:
+            # Stay up so /health and /ready can report the problem.
+            state.load_error = str(exc)
+            logger.error("Model failed to load", extra={"error_code": exc.code})
+        except Exception as exc:
+            state.load_error = f"Unexpected {type(exc).__name__} while loading."
+            logger.exception("Model failed to load")
+        yield
+
+    app = FastAPI(
+        title="MLOPs inference service",
+        version=__version__,
+        lifespan=lifespan,
+    )
+    app.state.service = state
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(
+        request: Request, exc: RequestValidationError
+    ) -> JSONResponse:
+        return _validation_response(exc.errors())
+
+    @app.get("/health")
+    def health() -> dict[str, Any]:
+        """Liveness: the process is running."""
+        return {"status": "ok", "service_version": __version__}
+
+    @app.get("/ready", responses={503: {"description": "Model not loaded"}})
+    def ready() -> Any:
+        """Readiness: the pinned model is loaded and can predict."""
+        if state.model is None:
+            return _error(
+                503, "not_ready", state.load_error or "The model is still loading."
+            )
+        return {"status": "ready", "model_version": state.model.version}
+
+    @app.get("/metadata", responses={503: {"description": "Model not loaded"}})
+    def metadata() -> Any:
+        """The immutable model version this process serves."""
+        model = state.model
+        if model is None:
+            return _error(503, "not_ready", state.load_error or "No model loaded.")
+        return {
+            "model_name": model.name,
+            "model_version": model.version,
+            "run_id": model.run_id,
+            "model_uri": model.model_uri,
+            "resolved_from_alias": model.resolved_from_alias,
+            "loaded_at": model.loaded_at,
+            "supports_probability": model.supports_probability,
+            "inputs": [{"name": c.name, "type": c.mlflow_type} for c in model.inputs],
+            "service_version": __version__,
+        }
+
+    @app.post(
+        "/predict",
+        response_model=PredictResponse,
+        responses={
+            422: {"description": "Invalid instances"},
+            503: {"description": "Model not loaded"},
+        },
+    )
+    async def predict(request: Request) -> Any:
+        """Predict churn for 1 to 1000 instances.
+
+        Each instance must contain exactly the model's input columns, for
+        example ``{"instances": [{"Call Failure": 8, ...}]}``.
+        """
+        model = state.model
+        if model is None or state.request_model is None:
+            return _error(503, "not_ready", state.load_error or "No model loaded.")
+        try:
+            body = await request.json()
+        except ValueError:
+            return _error(400, "malformed_request", "The body must be valid JSON.")
+        try:
+            parsed = state.request_model.model_validate(body)
+        except ValidationError as exc:
+            return _validation_response(exc.errors())
+        records = [
+            instance.model_dump(by_alias=True)
+            for instance in parsed.instances  # type: ignore[attr-defined]
+        ]
+        request_id = uuid4().hex
+        return PredictResponse(
+            predictions=[Prediction(**p) for p in model.predict(records)],
+            model_name=model.name,
+            model_version=model.version,
+            run_id=model.run_id,
+            request_id=request_id,
+        )
+
+    return app
+
+
+def _request_model(model: LoadedModel) -> type[BaseModel]:
+    """Build a strict request schema from the model signature."""
+    fields: dict[str, Any] = {
+        f"f{index}": (column.python_type, Field(alias=column.name))
+        for index, column in enumerate(model.inputs)
+    }
+    instance: Any = create_model(
+        "Instance",
+        __config__=ConfigDict(extra="forbid", strict=False),
+        **fields,
+    )
+    request: type[BaseModel] = create_model(
+        "PredictRequest",
+        __config__=ConfigDict(extra="forbid"),
+        instances=(list[instance], Field(min_length=1, max_length=MAX_INSTANCES)),
+    )
+    return request
+
+
+def _validation_response(errors: Any) -> JSONResponse:
+    # Report where each problem is without echoing the submitted values.
+    details = [
+        {
+            "field": ".".join(str(p) for p in error["loc"] if p != "body"),
+            "message": error["msg"],
+        }
+        for error in errors
+    ]
+    return _error(422, "validation_error", "The request is invalid.", details)
+
+
+def _error(
+    status: int,
+    code: str,
+    message: str,
+    details: list[dict[str, Any]] | None = None,
+) -> JSONResponse:
+    body: dict[str, Any] = {
+        "error": {"code": code, "message": message, "request_id": uuid4().hex}
+    }
+    if details:
+        body["error"]["details"] = details
+    return JSONResponse(status_code=status, content=body)
+
+
+def app_from_env() -> FastAPI:
+    """Uvicorn factory: ``uvicorn --factory mlops_platform.serving.app:app_from_env``."""
+    return create_app()

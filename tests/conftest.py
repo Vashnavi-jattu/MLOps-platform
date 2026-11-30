@@ -66,3 +66,25 @@ def project_config_path(tmp_path: Path, churn_csv: Path) -> Path:
     path = tmp_path / "mlops.yaml"
     path.write_text(CONFIG_TEMPLATE.format(tracking_uri=tracking_uri), "utf-8")
     return path
+
+
+@pytest.fixture
+def registered_models(project_config_path):
+    """Train both models, register them as v1 (LR) and v2 (RF), v1 champion."""
+    from mlops_platform.config import load_config
+    from mlops_platform.registry import register_run, set_alias
+    from mlops_platform.training import run_training
+
+    config = load_config(project_config_path)
+    uri = config.tracking.tracking_uri
+    result = run_training(config)
+    for run in result.runs:
+        register_run(uri, run.run_id, "test-churn")
+    set_alias(uri, "test-churn", "champion", "1")
+    return uri, result
+
+
+def sample_instance() -> dict:
+    """One valid prediction payload row matching the churn schema."""
+    row = make_churn_frame(rows=1, seed=3).drop(columns=["Churn"]).iloc[0]
+    return {key: (v.item() if hasattr(v, "item") else v) for key, v in row.items()}

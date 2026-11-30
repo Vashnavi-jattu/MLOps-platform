@@ -526,6 +526,62 @@ def models_promote(
         _emit(output, result, render)
 
 
+# ---------------------------------------------------------- serve (MF-031)
+
+
+@app.command(
+    epilog=_examples(
+        "mlops serve iranian-churn-classifier --alias champion",
+        "mlops serve iranian-churn-classifier --version 2 --port 8081",
+    )
+)
+def serve(
+    name: Annotated[str, typer.Argument(help="Registered model name.")],
+    version: Annotated[
+        str | None,
+        typer.Option(help="Version to serve.", show_default=False),
+    ] = None,
+    alias: Annotated[
+        str | None,
+        typer.Option(
+            help="Alias to pin at start-up, e.g. champion.", show_default=False
+        ),
+    ] = None,
+    host: Annotated[str, typer.Option(help="Interface to bind.")] = "127.0.0.1",
+    port: Annotated[int, typer.Option(min=1, max=65535, help="Port.")] = 8080,
+    tracking_uri: Annotated[
+        str,
+        typer.Option(envvar="MLOPS_TRACKING_URI", help="MLflow tracking server."),
+    ] = "http://localhost:5001",
+) -> None:
+    """Run the inference API for one pinned registered model version."""
+    import os
+
+    import uvicorn
+
+    from mlops_platform.serving.model_loader import ModelReference
+    from mlops_platform.tracking import ensure_tracking_available
+
+    with _cli_operation():
+        ModelReference(name, version=version, alias=alias)  # validates the choice
+        ensure_tracking_available(tracking_uri)
+        os.environ.update(
+            {
+                "MLOPS_TRACKING_URI": tracking_uri,
+                "MLOPS_MODEL_NAME": name,
+                "MLOPS_MODEL_VERSION": version or "",
+                "MLOPS_MODEL_ALIAS": alias or "",
+            }
+        )
+        uvicorn.run(
+            "mlops_platform.serving.app:app_from_env",
+            factory=True,
+            host=host,
+            port=port,
+            log_level="info",
+        )
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the CLI and return 0 on success.
 
