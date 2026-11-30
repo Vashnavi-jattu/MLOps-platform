@@ -47,12 +47,49 @@ def _default_models() -> list[ModelName]:
     return ["logistic_regression", "random_forest"]
 
 
+class LogisticRegressionParams(_ConfigModel):
+    # Inverse regularization strength; smaller values regularize more.
+    C: float = Field(default=1.0, gt=0)
+    max_iter: int = Field(default=1000, ge=1)
+    class_weight: Literal["balanced"] | None = None
+
+
+class RandomForestParams(_ConfigModel):
+    n_estimators: int = Field(default=200, ge=1, le=5000)
+    max_depth: int | None = Field(default=None, ge=1)
+    min_samples_leaf: int = Field(default=1, ge=1)
+    class_weight: Literal["balanced", "balanced_subsample"] | None = None
+
+
+class HyperparameterSettings(_ConfigModel):
+    """Allowlisted hyperparameters for each supported model."""
+
+    logistic_regression: LogisticRegressionParams = Field(
+        default_factory=LogisticRegressionParams
+    )
+    random_forest: RandomForestParams = Field(default_factory=RandomForestParams)
+
+
 class TrainingSettings(_ConfigModel):
     task: Literal["classification"]
-    # A test split must leave data for both training and evaluation.
+    # Fractions of the full dataset. The rest is used for fitting, so the two
+    # held-out partitions together must leave data for training.
     test_size: float = Field(default=0.2, gt=0, lt=1)
+    validation_size: float = Field(default=0.2, ge=0, lt=1)
     random_seed: int = Field(default=42, ge=0)
     models: list[ModelName] = Field(default_factory=_default_models, min_length=1)
+    hyperparameters: HyperparameterSettings = Field(
+        default_factory=HyperparameterSettings
+    )
+
+    @model_validator(mode="after")
+    def check_split_sizes(self) -> "TrainingSettings":
+        if self.test_size + self.validation_size >= 1:
+            raise ValueError(
+                "test_size + validation_size must be less than 1 so training data "
+                "remains"
+            )
+        return self
 
 
 class TrackingSettings(_ConfigModel):
