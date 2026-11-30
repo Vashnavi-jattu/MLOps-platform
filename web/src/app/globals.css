@@ -141,6 +141,8 @@ h3 {
   padding: 2rem;
   max-width: 1200px;
   width: 100%;
+  /* Let wide tables scroll inside their cards instead of widening the page. */
+  min-width: 0;
 }
 
 @media (max-width: 760px) {
