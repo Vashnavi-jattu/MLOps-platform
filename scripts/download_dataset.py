@@ -9,6 +9,7 @@ committed so the repository does not redistribute it.
 
 import hashlib
 import io
+import ssl
 import sys
 import urllib.request
 import zipfile
@@ -21,9 +22,25 @@ EXPECTED_SHA256 = "90d5fb6bd1630cd4de4b4d28fcf8b4cb92a8f6ab7484605b0799d47386f7d
 DEFAULT_DESTINATION = Path("examples/data/iranian_churn.csv")
 
 
+def _ssl_context() -> ssl.SSLContext:
+    """Use certifi's CA bundle when available.
+
+    The python.org macOS installer ships without system certificates until
+    "Install Certificates.command" is run; certifi (installed with MLflow's
+    dependencies) avoids that failure.
+    """
+    try:
+        import certifi
+    except ImportError:
+        return ssl.create_default_context()
+    return ssl.create_default_context(cafile=certifi.where())
+
+
 def main(argv: list[str]) -> int:
     destination = Path(argv[1]) if len(argv) > 1 else DEFAULT_DESTINATION
-    with urllib.request.urlopen(SOURCE_URL, timeout=60) as response:
+    with urllib.request.urlopen(
+        SOURCE_URL, timeout=60, context=_ssl_context()
+    ) as response:
         archive = zipfile.ZipFile(io.BytesIO(response.read()))
     content = archive.read(MEMBER_NAME)
     digest = hashlib.sha256(content).hexdigest()

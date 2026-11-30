@@ -18,7 +18,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     MLFLOW_DISABLE_AGENT_HINT=1
 
 WORKDIR /opt/mlops
-COPY docker/training/requirements.lock ./requirements.lock
+COPY docker/requirements.lock ./requirements.lock
 RUN pip install --root-user-action=ignore -r requirements.lock
 
 COPY pyproject.toml README.md ./

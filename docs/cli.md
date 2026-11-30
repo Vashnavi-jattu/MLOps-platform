@@ -87,7 +87,7 @@ make docker-train-test   # end-to-end check (MF-029)
 
 The image is defined in `docker/training/Dockerfile`. It uses a
 digest-pinned Python 3.13 base image and the pinned
-`docker/training/requirements.lock`. Regenerate the lock with `make
+`docker/requirements.lock`. Regenerate the lock with `make
 docker-train-lock` after changing dependencies. To train a different
 project, set `MLOPS_PROJECT_DIR` to a folder that contains `mlops.yaml` and
 its data. The folder is mounted read-only at `/project`.

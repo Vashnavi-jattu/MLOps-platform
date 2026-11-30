@@ -19,3 +19,4 @@ models
 tests
 docs
 docker/mlflow
+web
