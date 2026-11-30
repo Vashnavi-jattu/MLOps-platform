@@ -30,7 +30,9 @@ IRANIAN_CHURN_SCHEMA: tuple[ColumnRule, ...] = (
     ColumnRule("Call Failure", "integer", minimum=0),
     ColumnRule("Complains", "integer", allowed_values=frozenset({"0", "1"})),
     ColumnRule("Subscription Length", "integer", minimum=0),
-    ColumnRule("Charge Amount", "integer", minimum=0, maximum=9),
+    # The UCI page describes codes 0-9, but the published CSV contains 7 rows
+    # coded 10, so the schema accepts the range the real file uses.
+    ColumnRule("Charge Amount", "integer", minimum=0, maximum=10),
     ColumnRule("Seconds of Use", "integer", minimum=0),
     ColumnRule("Frequency of use", "integer", minimum=0),
     ColumnRule("Frequency of SMS", "integer", minimum=0),
@@ -81,7 +83,9 @@ def validate_iranian_churn_csv(
     # binary-value rules while replacing the dataset's default name.
     rules = tuple(
         ColumnRule(
-            name=target_column if rule.name == "Churn" else rule.name,
+            name=normalize_column_name(target_column)
+            if rule.name == "Churn"
+            else rule.name,
             kind=rule.kind,
             minimum=rule.minimum,
             maximum=rule.maximum,
@@ -106,10 +110,14 @@ def validate_iranian_churn_csv(
                     "Dataset CSV is empty or has no header row."
                 )
 
+            # The published UCI file contains double spaces in some names
+            # (for example "Call  Failure"), so compare whitespace-normalized
+            # names while still reading cells through the original header.
+            normalized = [normalize_column_name(name) for name in headers]
             # A duplicate name makes row dictionaries ambiguous: one value
             # could silently replace another during CSV parsing.
             duplicate_headers = sorted(
-                {name for name in headers if headers.count(name) > 1}
+                {name for name in normalized if normalized.count(name) > 1}
             )
             if duplicate_headers:
                 names = ", ".join(duplicate_headers)
@@ -119,7 +127,8 @@ def validate_iranian_churn_csv(
 
             # Check the header before scanning rows so users get one direct
             # message about missing fields instead of many row-level errors.
-            missing_columns = sorted(expected_names - set(headers))
+            original_by_name = dict(zip(normalized, headers, strict=True))
+            missing_columns = sorted(expected_names - set(normalized))
             if missing_columns:
                 names = ", ".join(missing_columns)
                 raise DatasetValidationError(
@@ -136,7 +145,7 @@ def validate_iranian_churn_csv(
                 # Check every required cell, reporting its line and column.
                 # Cell contents are intentionally left out of errors.
                 for rule in rules:
-                    raw_value = row.get(rule.name)
+                    raw_value = row.get(original_by_name[rule.name])
                     if not isinstance(raw_value, str) or not raw_value.strip():
                         issues.append(
                             f"row {row_number}, column '{rule.name}': value is missing"
@@ -178,6 +187,11 @@ def validate_iranian_churn_csv(
         column_count=len(headers),
         target_column=target_column,
     )
+
+
+def normalize_column_name(name: str) -> str:
+    """Trim a column name and collapse internal runs of whitespace."""
+    return " ".join(name.split())
 
 
 def _check_value(value: str, rule: ColumnRule) -> str | None:

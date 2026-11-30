@@ -32,7 +32,7 @@ churned and `0` means the customer did not churn. The 13 input fields are:
 | `Call Failure` | Number of call failures. |
 | `Complains` | Whether the customer complained (`0` no, `1` yes). |
 | `Subscription Length` | Subscription length in months. |
-| `Charge Amount` | Charge category, from `0` (lowest) to `9` (highest). |
+| `Charge Amount` | Charge category, from `0` (lowest) upward. The source describes `0`–`9`, but the published CSV also contains `10` (7 rows), so validation accepts `0`–`10`. |
 | `Seconds of Use` | Total call-use duration in seconds. |
 | `Frequency of use` | Number of calls made. |
 | `Frequency of SMS` | Number of SMS messages sent. |
@@ -51,6 +51,24 @@ the initial experiment will use a **stratified random 80/20 train/test split**
 with random seed **42**. Stratification keeps the target proportions similar
 between the two partitions. MF-011 will implement this policy; this document
 records the decision only.
+
+## Getting the file
+
+Run `make data` (or `python scripts/download_dataset.py`) to download the
+CSV into `examples/data/iranian_churn.csv`, the path used by
+`examples/mlops.yaml`. The script verifies the file's SHA256
+(`90d5fb6b…f7dbe1`). The `data/` folders are gitignored so the dataset is not
+redistributed from this repository.
+
+Observations from inspecting the published file (3,150 rows):
+
+- Some header names contain double spaces (`Call  Failure`,
+  `Subscription  Length`, `Charge  Amount`). Validation and loading normalize
+  whitespace in column names, so configs use the single-spaced names above.
+- `Charge Amount` reaches `10`, one above the documented range.
+- 300 rows are exact duplicates of another row. They are kept, because the
+  source does not say whether they are distinct customers, but identical
+  rows can fall on both sides of a split and slightly inflate held-out scores.
 
 ## Limitations
 

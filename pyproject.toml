@@ -8,10 +8,18 @@ version = "0.1.0"
 description = "A self-service platform for the machine-learning lifecycle."
 readme = "README.md"
 requires-python = ">=3.11"
-dependencies = ["pydantic>=2", "PyYAML>=6"]
+dependencies = [
+    "matplotlib>=3.8",
+    "mlflow>=2.17",
+    "pandas>=2.1",
+    "pydantic>=2",
+    "PyYAML>=6",
+    "scikit-learn>=1.4",
+    "typer>=0.12",
+]
 
 [project.optional-dependencies]
-dev = ["mypy", "pre-commit", "pytest", "ruff", "types-PyYAML"]
+dev = ["mypy", "pandas-stubs", "pre-commit", "pytest", "ruff", "types-PyYAML"]
 
 [project.scripts]
 mlops = "mlops_platform.cli:main"
@@ -33,6 +41,11 @@ select = ["E4", "E7", "E9", "F", "I", "UP", "B"]
 python_version = "3.11"
 mypy_path = "src"
 strict = true
+
+[[tool.mypy.overrides]]
+# These libraries do not ship complete type information.
+module = ["mlflow.*", "sklearn.*", "joblib.*", "matplotlib.*"]
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

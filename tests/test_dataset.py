@@ -70,7 +70,7 @@ def test_rejects_missing_required_column(tmp_path):
     [
         ("Call Failure", "one", "must be an integer"),
         ("Complains", "2", "must be one of: 0, 1"),
-        ("Charge Amount", "10", "must be at most 9"),
+        ("Charge Amount", "11", "must be at most 10"),
         ("Subscription Length", "", "value is missing"),
         ("Churn", "2", "must be one of: 0, 1"),
         ("Customer Value", "NaN", "must be a finite number"),
@@ -98,3 +98,13 @@ def test_rejects_nonexistent_dataset(tmp_path):
     """Give a clear validation error when the configured file is absent."""
     with pytest.raises(DatasetValidationError, match="does not exist"):
         validate_iranian_churn_csv(tmp_path / "missing.csv")
+
+
+def test_accepts_extra_whitespace_in_header_names(tmp_path):
+    """The published UCI file uses names such as 'Call  Failure'."""
+    headers = [name.replace(" ", "  ", 1) for name in HEADERS]
+    dataset_path = write_dataset(tmp_path / "spaced.csv", headers=headers)
+
+    result = validate_iranian_churn_csv(dataset_path)
+
+    assert result.row_count == 1

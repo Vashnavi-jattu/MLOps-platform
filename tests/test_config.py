@@ -93,3 +93,8 @@ def test_cli_hides_unexpected_exception_text(monkeypatch, capsys):
     assert "RuntimeError" in error_output
     assert "operation ID" in error_output
     assert "do-not-show" not in error_output
+
+
+def test_cli_version_option(capsys):
+    assert main(["--version"]) == 0
+    assert "mlops 0.1.0" in capsys.readouterr().out

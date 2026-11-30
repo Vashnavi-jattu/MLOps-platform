@@ -33,6 +33,10 @@ dist/
 *.swp
 *.swo
 
+# Downloaded datasets (CC BY 4.0; fetch with `make data`)
+/data/
+/examples/data/
+
 # Local ML runs, generated models, and artifacts
 /mlruns/
 /.mlflow/

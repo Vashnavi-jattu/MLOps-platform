@@ -20,7 +20,7 @@ class PackageImportTests(unittest.TestCase):
             result = main([])
 
         self.assertEqual(result, 0)
-        self.assertIn("usage: mlops", output.getvalue())
+        self.assertIn("Usage: mlops", output.getvalue())
 
 
 if __name__ == "__main__":
