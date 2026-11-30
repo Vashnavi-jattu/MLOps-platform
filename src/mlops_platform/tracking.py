@@ -6,6 +6,7 @@ matrix / ROC curve artifacts.
 """
 
 import os
+import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -16,12 +17,33 @@ os.environ.setdefault("MLFLOW_DISABLE_AGENT_HINT", "1")
 import matplotlib.pyplot as plt  # noqa: E402
 import mlflow  # noqa: E402
 
+from mlops_platform.errors import ServiceUnavailableError  # noqa: E402
 from mlops_platform.evaluation import EvaluationMetrics  # noqa: E402
 
 # Tag names are namespaced so they do not collide with MLflow's own tags.
 TAG_PREFIX = "mlops."
 MODEL_ARTIFACT_PATH = "model"
 BUNDLE_ARTIFACT_PATH = "bundle"
+
+
+def ensure_tracking_available(tracking_uri: str, timeout: float = 5.0) -> None:
+    """Fail fast with a clear error when an HTTP tracking server is down.
+
+    Non-HTTP URIs (for example ``sqlite:///...``) are local and need no check.
+    """
+    if not tracking_uri.startswith(("http://", "https://")):
+        return
+    url = tracking_uri.rstrip("/") + "/health"
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as response:
+            if response.status == 200:
+                return
+    except (OSError, ValueError):
+        pass
+    raise ServiceUnavailableError(
+        f"Cannot reach the MLflow tracking server at {tracking_uri}. "
+        "Start it with 'make services-up' or set tracking.tracking_uri."
+    )
 
 
 def configure_tracking(tracking_uri: str, experiment_name: str) -> str:

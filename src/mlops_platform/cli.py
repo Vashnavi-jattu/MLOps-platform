@@ -1,41 +1,85 @@
-"""Command-line application entry point built with Typer.
+"""The ``mlops`` command-line interface, built with Typer.
 
 Command handlers stay thin: they parse arguments, call shared core services,
 and translate results or safe errors into terminal output and exit codes.
+Exit codes are documented in docs/cli.md and mlops_platform.errors.
 """
 
+import json
 import logging
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
+from dataclasses import asdict, is_dataclass
+from enum import StrEnum
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
 
 from mlops_platform import __version__
-from mlops_platform.config import load_config
+from mlops_platform.config import ProjectConfig, load_config
 from mlops_platform.dataset import validate_iranian_churn_csv
 from mlops_platform.errors import MLOPsError
 from mlops_platform.logging_config import configure_logging, operation_context
 
 logger = logging.getLogger(__name__)
 
+
+class OutputFormat(StrEnum):
+    text = "text"
+    json = "json"
+
+
+def _examples(*lines: str) -> str:
+    # Rich renders each blank-line-separated paragraph on its own line.
+    return "[bold]Examples[/bold]\n\n" + "\n\n".join(f"  $ {line}" for line in lines)
+
+
 app = typer.Typer(
     name="mlops",
-    help="Manage machine-learning projects with the MLOPs platform.",
+    help="Train, track, register, and promote ML models with MLOPs.",
+    epilog=_examples(
+        "mlops init my-project",
+        "mlops train --config my-project/mlops.yaml",
+        "mlops runs list --config my-project/mlops.yaml",
+        "mlops models register RUN_ID --config my-project/mlops.yaml",
+    )
+    + "\n\nExit codes: 0 success, 1 unexpected error, 2 invalid input, "
+    "3 service unavailable, 4 lifecycle rule refused, 5 not found.",
     add_completion=False,
     pretty_exceptions_enable=False,
+    rich_markup_mode="rich",
 )
 config_app = typer.Typer(help="Validate project configuration.", no_args_is_help=True)
-data_app = typer.Typer(
-    help="Check a training dataset against its schema.", no_args_is_help=True
+data_app = typer.Typer(help="Check a training dataset.", no_args_is_help=True)
+runs_app = typer.Typer(help="Inspect tracked training runs.", no_args_is_help=True)
+models_app = typer.Typer(
+    help="Register, inspect, and promote models.", no_args_is_help=True
 )
 app.add_typer(config_app, name="config")
 app.add_typer(data_app, name="data")
+app.add_typer(runs_app, name="runs")
+app.add_typer(models_app, name="models")
 
-ConfigPath = Annotated[
+ConfigArgument = Annotated[
+    Path, typer.Argument(help="Path to the project's mlops.yaml file.")
+]
+ConfigOption = Annotated[
     Path,
-    typer.Argument(help="Path to the project's mlops.yaml file."),
+    typer.Option("--config", "-c", help="Path to the project's mlops.yaml file."),
+]
+OutputOption = Annotated[
+    OutputFormat,
+    typer.Option("--output", "-o", help="Output format: text or json."),
+]
+TrackingOption = Annotated[
+    str | None,
+    typer.Option(
+        "--tracking-uri",
+        envvar="MLOPS_TRACKING_URI",
+        help="Override tracking.tracking_uri (also read from MLOPS_TRACKING_URI).",
+        show_default=False,
+    ),
 ]
 
 
@@ -67,9 +111,9 @@ def _root(
 def _cli_operation() -> Iterator[str]:
     """Run one command with an operation ID and safe error reporting.
 
-    Known application errors exit with code 2 and an actionable message.
-    Unexpected errors exit with code 1; their text may contain secrets, so the
-    message and logs include only the exception type.
+    Known application errors exit with their documented code and an
+    actionable message. Unexpected errors exit with code 1; their text may
+    contain secrets, so the message and logs include only the exception type.
     """
     configure_logging()
     with operation_context() as operation_id:
@@ -77,8 +121,10 @@ def _cli_operation() -> Iterator[str]:
             yield operation_id
         except MLOPsError as exc:
             logger.warning("CLI operation failed", extra={"error_code": exc.code})
-            typer.echo(f"error: {exc} (operation ID: {operation_id})", err=True)
-            raise typer.Exit(code=2) from None
+            typer.echo(
+                f"error: {exc} [{exc.code}] (operation ID: {operation_id})", err=True
+            )
+            raise typer.Exit(code=exc.exit_code) from None
         except (typer.Exit, typer.Abort):
             raise
         except Exception:
@@ -90,8 +136,81 @@ def _cli_operation() -> Iterator[str]:
             raise typer.Exit(code=1) from None
 
 
-@config_app.command("validate")
-def config_validate(path: ConfigPath = Path("mlops.yaml")) -> None:
+def _load(config_path: Path, tracking_uri: str | None = None) -> ProjectConfig:
+    """Load config, apply a tracking override, and check the server is up."""
+    from mlops_platform.tracking import ensure_tracking_available
+
+    config = load_config(config_path)
+    if tracking_uri:
+        tracking = config.tracking.model_copy(update={"tracking_uri": tracking_uri})
+        config = config.model_copy(update={"tracking": tracking})
+    ensure_tracking_available(config.tracking.tracking_uri)
+    return config
+
+
+def _emit(output: OutputFormat, data: Any, render: Callable[[], None]) -> None:
+    if output is OutputFormat.json:
+        typer.echo(json.dumps(_plain(data), indent=2, default=str))
+    else:
+        render()
+
+
+def _plain(value: Any) -> Any:
+    if is_dataclass(value) and not isinstance(value, type):
+        return asdict(value)
+    if isinstance(value, list):
+        return [_plain(item) for item in value]
+    return value
+
+
+def _metric(metrics: dict[str, float], name: str) -> str:
+    return f"{metrics[name]:.4f}" if name in metrics else "-"
+
+
+# ---------------------------------------------------------------- init (MF-025)
+
+
+@app.command(
+    epilog=_examples(
+        "mlops init churn-project",
+        "mlops init . --name churn --dataset data/churn.csv --force",
+    )
+)
+def init(
+    path: Annotated[
+        Path, typer.Argument(help="Folder to create the project in.")
+    ] = Path("."),
+    name: Annotated[
+        str | None,
+        typer.Option(
+            help="Project name (default: the folder name).", show_default=False
+        ),
+    ] = None,
+    dataset: Annotated[
+        str, typer.Option(help="Dataset CSV path, relative to the project folder.")
+    ] = "data/iranian_churn.csv",
+    force: Annotated[
+        bool, typer.Option("--force", help="Overwrite existing project files.")
+    ] = False,
+) -> None:
+    """Create mlops.yaml, train.py, and requirements.txt for a new project."""
+    from mlops_platform.scaffold import init_project
+
+    with _cli_operation():
+        result = init_project(path, name=name, dataset=dataset, force=force)
+        for file in result.files:
+            typer.echo(f"Created {file}")
+        typer.echo(f"Next: place your CSV at {result.directory / dataset}, then run")
+        typer.echo(f"  mlops train --config {result.directory / 'mlops.yaml'}")
+
+
+# ------------------------------------------------------- config and data
+
+
+@config_app.command(
+    "validate", epilog=_examples("mlops config validate examples/mlops.yaml")
+)
+def config_validate(path: ConfigArgument = Path("mlops.yaml")) -> None:
     """Validate an mlops.yaml file."""
     with _cli_operation():
         config = load_config(path)
@@ -103,8 +222,10 @@ def config_validate(path: ConfigPath = Path("mlops.yaml")) -> None:
         typer.echo(f"Project: {config.project.name}")
 
 
-@data_app.command("validate")
-def data_validate(path: ConfigPath = Path("mlops.yaml")) -> None:
+@data_app.command(
+    "validate", epilog=_examples("mlops data validate examples/mlops.yaml")
+)
+def data_validate(path: ConfigArgument = Path("mlops.yaml")) -> None:
     """Validate the dataset referenced by an mlops.yaml file."""
     with _cli_operation():
         # Loading the config also resolves the dataset path relative to it.
@@ -116,6 +237,289 @@ def data_validate(path: ConfigPath = Path("mlops.yaml")) -> None:
         typer.echo(f"Dataset is valid: {result.path}")
         typer.echo(f"Rows: {result.row_count}; columns: {result.column_count}")
         typer.echo(f"Target: {result.target_column}")
+
+
+# ---------------------------------------------------------- train (MF-026)
+
+
+@app.command(
+    epilog=_examples(
+        "mlops train --config examples/mlops.yaml",
+        "mlops train -c mlops.yaml --seed 7 --output json",
+        "MLOPS_TRACKING_URI=http://mlflow:5000 mlops train -c mlops.yaml",
+    )
+)
+def train(
+    config_path: ConfigOption = Path("mlops.yaml"),
+    seed: Annotated[
+        int | None,
+        typer.Option(min=0, help="Override training.random_seed.", show_default=False),
+    ] = None,
+    tracking_uri: TrackingOption = None,
+    output: OutputOption = OutputFormat.text,
+) -> None:
+    """Validate config and data, train every configured model, and log runs."""
+    from mlops_platform.training import run_training
+
+    with _cli_operation():
+        config = _load(config_path, tracking_uri)
+        result = run_training(config, config_path=config_path, seed_override=seed)
+
+        def render() -> None:
+            typer.echo(
+                f"Trained {len(result.runs)} model(s) in experiment "
+                f"'{config.tracking.experiment_name}' "
+                f"(session {result.session_id})."
+            )
+            for run in result.runs:
+                metrics = run.test_metrics.scalar_metrics()
+                typer.echo(
+                    f"  {run.model_name:20} run {run.run_id}  "
+                    f"test_roc_auc={_metric(metrics, 'roc_auc')}  "
+                    f"test_f1={_metric(metrics, 'f1')}  "
+                    f"({run.duration_seconds:.1f}s)"
+                )
+            typer.echo("Register one with: mlops models register RUN_ID")
+
+        _emit(output, result, render)
+
+
+# ---------------------------------------------------------- runs (MF-027)
+
+
+@runs_app.command("list", epilog=_examples("mlops runs list -c mlops.yaml --limit 5"))
+def runs_list(
+    config_path: ConfigOption = Path("mlops.yaml"),
+    limit: Annotated[int, typer.Option(min=1, max=1000, help="Maximum runs.")] = 20,
+    sort: Annotated[
+        str, typer.Option(help="Metric to rank by, best first.")
+    ] = "test_roc_auc",
+    tracking_uri: TrackingOption = None,
+    output: OutputOption = OutputFormat.text,
+) -> None:
+    """List runs in the project's experiment, ranked by a metric."""
+    from mlops_platform.experiments import format_comparison, list_runs
+
+    with _cli_operation():
+        config = _load(config_path, tracking_uri)
+        runs = list_runs(
+            config.tracking.tracking_uri,
+            config.tracking.experiment_name,
+            sort_metric=sort,
+            limit=limit,
+        )
+
+        def render() -> None:
+            if not runs:
+                typer.echo("No runs yet. Start one with: mlops train")
+            else:
+                typer.echo(format_comparison(runs))
+
+        _emit(output, runs, render)
+
+
+@runs_app.command("show", epilog=_examples("mlops runs show RUN_ID -c mlops.yaml"))
+def runs_show(
+    run_id: Annotated[str, typer.Argument(help="Run ID from 'mlops runs list'.")],
+    config_path: ConfigOption = Path("mlops.yaml"),
+    tracking_uri: TrackingOption = None,
+    output: OutputOption = OutputFormat.text,
+) -> None:
+    """Show a run's parameters, metrics, lineage, and artifacts."""
+    from mlops_platform.experiments import get_run_details
+
+    with _cli_operation():
+        config = _load(config_path, tracking_uri)
+        details = get_run_details(config.tracking.tracking_uri, run_id)
+
+        def render() -> None:
+            typer.echo(f"Run {details['run_id']} ({details['run_name']})")
+            typer.echo(f"Status: {details['status']}")
+            typer.echo(
+                f"Started: {details['start_time']}  Ended: {details['end_time']}"
+            )
+            for section in ("params", "metrics", "lineage"):
+                typer.echo(f"{section.capitalize()}:")
+                for key, value in details[section].items():
+                    shown = f"{value:.4f}" if isinstance(value, float) else value
+                    typer.echo(f"  {key}: {shown}")
+            typer.echo(f"Artifacts: {', '.join(details['artifacts']) or '-'}")
+
+        _emit(output, details, render)
+
+
+# -------------------------------------------------------- models (MF-027)
+
+
+@models_app.command("list", epilog=_examples("mlops models list -c mlops.yaml"))
+def models_list(
+    config_path: ConfigOption = Path("mlops.yaml"),
+    tracking_uri: TrackingOption = None,
+    output: OutputOption = OutputFormat.text,
+) -> None:
+    """List registered models with their latest version and aliases."""
+    from mlops_platform.registry import list_registered_models
+
+    with _cli_operation():
+        config = _load(config_path, tracking_uri)
+        models = list_registered_models(config.tracking.tracking_uri)
+
+        def render() -> None:
+            if not models:
+                typer.echo("No registered models yet.")
+            for model in models:
+                aliases = ", ".join(f"{k}=v{v}" for k, v in model["aliases"].items())
+                typer.echo(
+                    f"{model['name']}  latest v{model['latest_version']}"
+                    f"  aliases: {aliases or '-'}"
+                )
+
+        _emit(output, models, render)
+
+
+@models_app.command(
+    "show",
+    epilog=_examples(
+        "mlops models show iranian-churn-classifier",
+        "mlops models show iranian-churn-classifier 2",
+        "mlops models show iranian-churn-classifier --alias champion",
+    ),
+)
+def models_show(
+    name: Annotated[str, typer.Argument(help="Registered model name.")],
+    version: Annotated[
+        str | None,
+        typer.Argument(
+            help="Version number (default: all versions).", show_default=False
+        ),
+    ] = None,
+    alias: Annotated[
+        str | None,
+        typer.Option(help="Show the version this alias points to.", show_default=False),
+    ] = None,
+    config_path: ConfigOption = Path("mlops.yaml"),
+    tracking_uri: TrackingOption = None,
+    output: OutputOption = OutputFormat.text,
+) -> None:
+    """Show model versions with source run, data fingerprint, and metrics."""
+    from mlops_platform.registry import (
+        get_model_version,
+        list_model_versions,
+        resolve_alias,
+    )
+
+    with _cli_operation():
+        if version and alias:
+            raise MLOPsError("Give either a VERSION or --alias, not both.")
+        config = _load(config_path, tracking_uri)
+        uri = config.tracking.tracking_uri
+        if alias:
+            versions = [resolve_alias(uri, name, alias)]
+        elif version:
+            versions = [get_model_version(uri, name, version)]
+        else:
+            versions = list_model_versions(uri, name)
+
+        def render() -> None:
+            for item in versions:
+                aliases = ", ".join(item.aliases) or "-"
+                typer.echo(f"{item.name} v{item.version}  aliases: {aliases}")
+                typer.echo(f"  model: {item.model_type}  created: {item.created_at}")
+                typer.echo(f"  source run: {item.source_run_id}")
+                typer.echo(f"  dataset sha256: {item.dataset_sha256}")
+                typer.echo(f"  git sha: {item.git_sha}")
+                typer.echo(
+                    "  test_roc_auc="
+                    f"{_metric(item.metrics, 'test_roc_auc')}  "
+                    f"test_f1={_metric(item.metrics, 'test_f1')}"
+                )
+
+        _emit(output, versions, render)
+
+
+@models_app.command(
+    "register",
+    epilog=_examples(
+        "mlops models register RUN_ID -c mlops.yaml",
+        "mlops models register RUN_ID --name churn-classifier",
+    ),
+)
+def models_register(
+    run_id: Annotated[str, typer.Argument(help="Finished run to register.")],
+    name: Annotated[
+        str | None,
+        typer.Option(
+            help="Model name (default: registry.model_name).", show_default=False
+        ),
+    ] = None,
+    config_path: ConfigOption = Path("mlops.yaml"),
+    tracking_uri: TrackingOption = None,
+    output: OutputOption = OutputFormat.text,
+) -> None:
+    """Register a finished run's model as a new model version."""
+    from mlops_platform.registry import register_run
+
+    with _cli_operation():
+        config = _load(config_path, tracking_uri)
+        version = register_run(
+            config.tracking.tracking_uri, run_id, name or config.registry.model_name
+        )
+
+        def render() -> None:
+            typer.echo(
+                f"Registered {version.name} version {version.version} "
+                f"from run {version.source_run_id}."
+            )
+            typer.echo(
+                f"Promote it with: mlops models promote {version.name} "
+                f"{version.version}"
+            )
+
+        _emit(output, version, render)
+
+
+@models_app.command(
+    "promote",
+    epilog=_examples("mlops models promote iranian-churn-classifier 2 -c mlops.yaml"),
+)
+def models_promote(
+    name: Annotated[str, typer.Argument(help="Registered model name.")],
+    version: Annotated[str, typer.Argument(help="Version to make champion.")],
+    config_path: ConfigOption = Path("mlops.yaml"),
+    tracking_uri: TrackingOption = None,
+    output: OutputOption = OutputFormat.text,
+) -> None:
+    """Make a version champion if it passes the configured quality gates."""
+    from mlops_platform.preprocessing import feature_spec_from_schema
+    from mlops_platform.quality_gates import PromotionRejectedError, promote_version
+
+    with _cli_operation():
+        config = _load(config_path, tracking_uri)
+        features = list(feature_spec_from_schema().all_features)
+        try:
+            result = promote_version(
+                config.tracking.tracking_uri,
+                name,
+                version,
+                config.quality_gates,
+                features,
+            )
+        except PromotionRejectedError as exc:
+            for check in exc.report.checks:
+                mark = "PASS" if check.passed else "FAIL"
+                typer.echo(f"  {mark} {check.name}: {check.reason}", err=True)
+            raise
+
+        def render() -> None:
+            for check in result.report.checks:
+                typer.echo(f"  PASS {check.name}: {check.reason}")
+            previous = result.previous_champion
+            typer.echo(
+                f"{name} v{version} is now champion"
+                + (f" (was v{previous})." if previous else ".")
+            )
+
+        _emit(output, result, render)
 
 
 def main(argv: Sequence[str] | None = None) -> int:

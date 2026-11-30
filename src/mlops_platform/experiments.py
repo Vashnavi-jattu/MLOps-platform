@@ -2,7 +2,9 @@
 
 import tempfile
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import mlflow
 import mlflow.sklearn
@@ -11,7 +13,7 @@ from sklearn.pipeline import Pipeline
 
 from mlops_platform.errors import NotFoundError
 from mlops_platform.serialization import ModelBundle, load_model_bundle
-from mlops_platform.tracking import BUNDLE_ARTIFACT_PATH, tag
+from mlops_platform.tracking import BUNDLE_ARTIFACT_PATH, TAG_PREFIX, tag
 
 COMPARISON_METRICS = ("test_roc_auc", "test_f1", "test_precision", "test_recall")
 
@@ -70,6 +72,39 @@ def list_runs(
         key=lambda s: (sort_metric in s.metrics, s.metrics.get(sort_metric, 0.0)),
         reverse=True,
     )
+
+
+def get_run_details(tracking_uri: str, run_id: str) -> dict[str, Any]:
+    """Parameters, metrics, lineage tags, and top-level artifacts of a run."""
+    mlflow.set_tracking_uri(tracking_uri)
+    client = mlflow.MlflowClient()
+    try:
+        run = client.get_run(run_id)
+    except MlflowException as exc:
+        raise RunNotFoundError(f"Run '{run_id}' was not found.") from exc
+    artifacts = [item.path for item in client.list_artifacts(run_id)]
+    return {
+        "run_id": run.info.run_id,
+        "run_name": run.info.run_name,
+        "status": run.info.status,
+        "start_time": _iso_ms(run.info.start_time),
+        "end_time": _iso_ms(run.info.end_time),
+        "params": dict(sorted(run.data.params.items())),
+        "metrics": dict(sorted(run.data.metrics.items())),
+        "lineage": {
+            key.removeprefix(TAG_PREFIX): value
+            for key, value in sorted(run.data.tags.items())
+            if key.startswith(TAG_PREFIX)
+        },
+        "artifacts": artifacts,
+    }
+
+
+def _iso_ms(timestamp_ms: int | None) -> str | None:
+    if not timestamp_ms:
+        return None
+    moment = datetime.fromtimestamp(timestamp_ms / 1000, UTC)
+    return moment.isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
 def format_comparison(
