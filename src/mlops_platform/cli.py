@@ -616,6 +616,176 @@ def api_server(
         )
 
 
+# ------------------------------------------ deploy and predict (MF-036)
+
+deployments_app = typer.Typer(
+    help="Inspect and stop model deployments.", no_args_is_help=True
+)
+app.add_typer(deployments_app, name="deployments")
+
+
+def _deployment_service(tracking_uri: str = "") -> Any:
+    from mlops_platform.deployments import DeploymentService, DockerBackend
+    from mlops_platform.store import PlatformStore
+
+    return DeploymentService(PlatformStore(), DockerBackend(), tracking_uri)
+
+
+def _render_deployment(record: Any) -> None:
+    typer.echo(
+        f"{record.id}  {record.model_name} v{record.model_version}  "
+        f"{record.status:8}  {record.endpoint or '-'}"
+    )
+    if record.error:
+        typer.echo(f"  error: {record.error}")
+
+
+@app.command(
+    epilog=_examples(
+        "mlops deploy iranian-churn-classifier 1 -c examples/mlops.yaml",
+        "mlops deploy iranian-churn-classifier 2 --port 8081 --no-wait",
+    )
+)
+def deploy(
+    name: Annotated[str, typer.Argument(help="Registered model name.")],
+    version: Annotated[str, typer.Argument(help="Version to deploy.")],
+    config_path: ConfigOption = Path("mlops.yaml"),
+    port: Annotated[
+        int | None,
+        typer.Option(
+            min=1024,
+            max=65535,
+            help="Local port (default: any free port).",
+            show_default=False,
+        ),
+    ] = None,
+    wait: Annotated[
+        bool, typer.Option(help="Wait until the deployment is healthy.")
+    ] = True,
+    timeout: Annotated[
+        float, typer.Option(min=1, help="Seconds to wait for health.")
+    ] = 120,
+    tracking_uri: TrackingOption = None,
+    output: OutputOption = OutputFormat.text,
+) -> None:
+    """Start an inference container for a registered model version."""
+    from mlops_platform.errors import ServiceUnavailableError
+
+    with _cli_operation():
+        config = _load(config_path, tracking_uri)
+        service = _deployment_service(config.tracking.tracking_uri)
+        record = service.deploy(name, version, port)
+        if wait:
+            record = service.wait_until_healthy(record.id, timeout=timeout)
+            if record.status != "healthy":
+                _emit(output, record, lambda: _render_deployment(record))
+                raise ServiceUnavailableError(
+                    f"Deployment {record.id} is {record.status}: "
+                    f"{record.error or 'not healthy before the timeout'}."
+                )
+
+        def render() -> None:
+            _render_deployment(record)
+            typer.echo(
+                f"Predict with: mlops predict {record.id} --input-file rows.json"
+            )
+
+        _emit(output, record, render)
+
+
+@deployments_app.command(
+    "status",
+    epilog=_examples("mlops deployments status", "mlops deployments status ID"),
+)
+def deployments_status(
+    deployment_id: Annotated[
+        str | None,
+        typer.Argument(help="Deployment ID (default: all).", show_default=False),
+    ] = None,
+    output: OutputOption = OutputFormat.text,
+) -> None:
+    """Show deployment status, refreshed from the container and /ready."""
+    with _cli_operation():
+        service = _deployment_service()
+        if deployment_id:
+            records = [service.refresh(deployment_id)]
+        else:
+            records = [service.refresh(r.id) for r in service.store.list_deployments()]
+
+        def render() -> None:
+            if not records:
+                typer.echo("No deployments yet. Create one with: mlops deploy")
+            for record in records:
+                _render_deployment(record)
+
+        _emit(output, records, render)
+
+
+@deployments_app.command("stop", epilog=_examples("mlops deployments stop ID"))
+def deployments_stop(
+    deployment_id: Annotated[str, typer.Argument(help="Deployment ID.")],
+    output: OutputOption = OutputFormat.text,
+) -> None:
+    """Stop and remove a deployment's container."""
+    with _cli_operation():
+        record = _deployment_service().stop(deployment_id)
+        _emit(output, record, lambda: _render_deployment(record))
+
+
+@app.command(
+    epilog=_examples(
+        "mlops predict ID --input-file rows.json",
+        """mlops predict ID --input '{"instances": [{"Call Failure": 8, ...}]}'""",
+    )
+)
+def predict(
+    deployment_id: Annotated[str, typer.Argument(help="Healthy deployment ID.")],
+    input_json: Annotated[
+        str | None,
+        typer.Option(
+            "--input", help="JSON with an 'instances' list.", show_default=False
+        ),
+    ] = None,
+    input_file: Annotated[
+        Path | None,
+        typer.Option(help="File with the same JSON.", show_default=False),
+    ] = None,
+    output: OutputOption = OutputFormat.text,
+) -> None:
+    """Send instances to a deployment and print the predictions."""
+    with _cli_operation():
+        if (input_json is None) == (input_file is None):
+            raise MLOPsError("Give exactly one of --input or --input-file.")
+        try:
+            if input_file is not None:
+                text = input_file.read_text("utf-8")
+            else:
+                text = str(input_json)
+            payload = json.loads(text)
+        except (OSError, ValueError) as exc:
+            raise MLOPsError("The input must be readable, valid JSON.") from exc
+        if isinstance(payload, list):
+            payload = {"instances": payload}
+        status, body = _deployment_service().predict(deployment_id, payload)
+        if status != 200:
+            error = (body or {}).get("error", {})
+            for detail in error.get("details", []):
+                typer.echo(f"  {detail['field']}: {detail['message']}", err=True)
+            raise MLOPsError(
+                f"The deployment rejected the request ({status}): "
+                f"{error.get('message', 'no details')}"
+            )
+
+        def render() -> None:
+            typer.echo(f"{body['model_name']} v{body['model_version']}")
+            for index, item in enumerate(body["predictions"]):
+                probability = item.get("probability")
+                shown = f"{probability:.4f}" if probability is not None else "-"
+                typer.echo(f"  [{index}] label={item['label']}  probability={shown}")
+
+        _emit(output, body, render)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the CLI and return 0 on success.
 

@@ -1,7 +1,7 @@
 # Use the Python interpreter from the active virtual environment.
 PYTHON ?= python
 
-.PHONY: install data services-up services-down services-logs services-check services-verify docker-train-lock docker-train-build docker-train docker-train-test serving-build serving-test lint format-check typecheck test check
+.PHONY: install data services-up services-down services-logs services-check services-verify docker-train-lock docker-train-build docker-train docker-train-test serving-build serving-test e2e-test lint format-check typecheck test check
 
 install:
 	$(PYTHON) -m pip install -e ".[dev]"
@@ -58,6 +58,10 @@ serving-build:
 # registered model; see tests/integration/test_serving_container.py).
 serving-test: serving-build
 	MLOPS_DOCKER_TESTS=1 $(PYTHON) -B -m pytest tests/integration/test_serving_container.py -v
+
+# Full train -> register -> promote -> deploy -> predict workflow (MF-036).
+e2e-test: serving-build
+	MLOPS_DOCKER_TESTS=1 $(PYTHON) -B -m pytest tests/integration/test_e2e_workflow.py -v
 
 lint:
 	$(PYTHON) -m ruff check .

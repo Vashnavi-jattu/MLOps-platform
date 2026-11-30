@@ -210,6 +210,11 @@ def test_unknown_run_and_model_exit_5(capsys, trained_runs):
         ["models", "register"],
         ["models", "promote"],
         ["models", "show"],
+        ["deploy"],
+        ["deployments", "status"],
+        ["predict"],
+        ["serve"],
+        ["api"],
     ],
 )
 def test_every_command_has_help_with_examples(capsys, command):
@@ -239,3 +244,63 @@ def test_version_and_alias_together_are_rejected(capsys, project_config_path):
         str(project_config_path),
     )
     assert code == 2 and "not both" in err
+
+
+# ------------------------------------- deploy, status, predict (MF-036)
+
+
+@pytest.fixture
+def fake_runtime(monkeypatch, tmp_path, registered_models):
+    from tests.fakes import InProcessBackend
+
+    uri, _ = registered_models
+    backend = InProcessBackend(uri)
+    monkeypatch.setenv("MLOPS_HOME", str(tmp_path / "home"))
+    monkeypatch.setattr("mlops_platform.deployments.DockerBackend", lambda: backend)
+    monkeypatch.setattr("mlops_platform.deployments._get_json", backend.call)
+    monkeypatch.setattr(
+        "mlops_platform.deployments._post_json",
+        lambda url, payload: backend.call(url, payload),
+    )
+    return backend
+
+
+def test_deploy_status_predict_and_stop(capsys, project_config_path, fake_runtime):
+    from tests.conftest import sample_instance
+
+    cfg = ["-c", str(project_config_path)]
+    deployed = json_out(capsys, "deploy", "test-churn", "1", *cfg)
+    assert deployed["status"] == "healthy"
+    deployment_id = deployed["id"]
+
+    statuses = json_out(capsys, "deployments", "status")
+    assert [(s["id"], s["status"]) for s in statuses] == [(deployment_id, "healthy")]
+
+    payload = json.dumps({"instances": [sample_instance()]})
+    code, out, _ = run_cli(capsys, "predict", deployment_id, "--input", payload)
+    assert code == 0
+    assert "test-churn v1" in out and "probability=" in out
+
+    rows = project_config_path.parent / "rows.json"
+    rows.write_text(json.dumps([sample_instance(), sample_instance()]))
+    body = json_out(capsys, "predict", deployment_id, "--input-file", str(rows))
+    assert len(body["predictions"]) == 2
+
+    bad = json.dumps({"instances": [dict(sample_instance(), Age="x")]})
+    code, _, err = run_cli(capsys, "predict", deployment_id, "--input", bad)
+    assert code == 2 and "Age" in err
+
+    stopped = json_out(capsys, "deployments", "stop", deployment_id)
+    assert stopped["status"] == "stopped"
+    code, _, err = run_cli(capsys, "predict", deployment_id, "--input", payload)
+    assert code == 4 and "stopped" in err
+
+
+def test_deploy_and_predict_errors(capsys, project_config_path, fake_runtime):
+    cfg = ["-c", str(project_config_path)]
+    assert run_cli(capsys, "deploy", "test-churn", "9", *cfg)[0] == 5
+    assert run_cli(capsys, "deployments", "status", "nope")[0] == 5
+    code, _, err = run_cli(capsys, "predict", "nope")
+    assert code == 2 and "exactly one" in err
+    code, _, err = run_cli(capsys, "predict", "nope", "--input", "{bad")
+    assert code == 2 and "valid JSON" in err
