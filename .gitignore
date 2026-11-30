@@ -39,6 +39,8 @@ dist/
 
 # Local ML runs, generated models, and artifacts
 /mlruns/
+/mlflow.db
+.persistence-run
 /.mlflow/
 /artifacts/
 /models/

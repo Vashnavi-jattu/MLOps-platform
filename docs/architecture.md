@@ -35,7 +35,7 @@ flowchart TB
 
     subgraph Storage[Persistence]
         DB[(PostgreSQL<br/>MLflow metadata; platform data later)]
-        OBJ[(Artifact storage<br/>MinIO locally; Azure Blob later)]
+        OBJ[(Artifact storage<br/>S3-compatible store locally (SeaweedFS; see D-008); Azure Blob later)]
         DATA[(Dataset files<br/>local for MVP)]
     end
 
@@ -73,7 +73,7 @@ The diagram shows the target logical shape. At v0.1, the CLI calls the shared Py
 | Training pipeline | Validates data, fits preprocessing only on training data, trains supported classifiers, evaluates on held-out data, and produces a serialized preprocessing/model pipeline. | v0.1 |
 | MLflow | Records runs, parameters, metrics, artifacts, and registered model versions. | v0.1 |
 | PostgreSQL | Stores MLflow metadata locally; later can also store MLOPs API entities through SQLAlchemy and Alembic. Keep the ownership of MLflow tables and MLOPs tables distinct. | v0.1 / later |
-| Artifact storage | Holds model and run artifacts. Use MinIO for local object storage when configured; use Azure Blob Storage for the cloud release. | v0.1 / later |
+| Artifact storage | Holds model and run artifacts. Use an S3-compatible store (SeaweedFS, see D-008) for local object storage when configured; use Azure Blob Storage for the cloud release. | v0.1 / later |
 | Inference API | Loads a selected registered pipeline, validates prediction requests, returns predictions, and exposes health information. Runs separately from the control API. | v0.1 |
 | Docker / Docker Compose | Packages inference and starts the local services needed for reproducible development. | v0.1 |
 | FastAPI control API | Exposes project, run, model, deployment, and prediction operations as REST/JSON. Delegates to shared core services. | v0.2 |
@@ -123,7 +123,7 @@ For v0.1, keep the topology small:
 
 - The CLI and Python core run in the developer environment or a local application container.
 - The training process runs locally or in a container and logs to MLflow.
-- Docker Compose starts MLflow, PostgreSQL, MinIO, and the inference container as required by the selected local setup.
+- Docker Compose starts MLflow, PostgreSQL, SeaweedFS (S3), and the inference container as required by the selected local setup.
 - Dataset files remain local and are referenced through configuration; document dataset source, license, and fingerprint.
 
 The exact Compose services and startup commands belong in the deployment documentation when implemented. Persistent background workers such as Redis and RQ are deferred until a real long-running API operation needs asynchronous execution.

@@ -18,7 +18,7 @@ training:
 
 tracking:
   experiment_name: iranian-churn
-  tracking_uri: http://localhost:5000
+  tracking_uri: http://localhost:5001
 
 registry:
   model_name: iranian-churn-classifier

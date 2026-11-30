@@ -58,7 +58,7 @@ training:
 
 tracking:
   experiment_name: iranian-churn
-  tracking_uri: http://localhost:5000
+  tracking_uri: http://localhost:5001
 
 registry:
   model_name: iranian-churn-classifier
@@ -78,7 +78,7 @@ registry:
 | `training.random_seed` | integer | Default `42` | Passed to stochastic splitting/models for reproducibility. |
 | `training.models` | list of model identifiers | Default baseline pair | Non-empty; identifiers must be supported by the installed version. |
 | `tracking.experiment_name` | string | Defaults to `project.name` | Non-empty MLflow experiment name. |
-| `tracking.tracking_uri` | string | Defaults to `http://localhost:5000` | Non-empty tracking location; credentials are supplied separately. |
+| `tracking.tracking_uri` | string | Defaults to `http://localhost:5001` (the Docker Compose MLflow port) | Non-empty tracking location; credentials are supplied separately. |
 | `registry.model_name` | string | Defaults to `project.name` | Non-empty registered model name. |
 
 Exact model hyperparameter schemas, categorical/numeric column overrides, and remote credential configuration are deferred until a supported use case requires them.

@@ -1,0 +1,98 @@
+# Local MLflow tracking stack (MF-015, MF-016).
+#
+# - PostgreSQL stores MLflow run and registry metadata.
+# - SeaweedFS stores run artifacts in an S3-compatible bucket (the S3 API
+#   is only reachable on the Compose network).
+# - MLflow proxies artifact uploads/downloads (--serve-artifacts), so clients
+#   only need the tracking URI and never object-store credentials.
+#
+# Named volumes keep data across `docker compose down` / `up`. Use
+# `docker compose down -v` only when you intend to delete all tracking data.
+name: mlops
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB in .env}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  objectstore:
+    # SeaweedFS provides the S3-compatible artifact store. MinIO's public
+    # container images are no longer published, so the stack uses SeaweedFS
+    # (Apache-2.0) with the same S3 API. See docs/design-decisions.md (D-008).
+    image: chrislusf/seaweedfs:4.56
+    restart: unless-stopped
+    environment:
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:?set S3_ACCESS_KEY in .env}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:?set S3_SECRET_KEY in .env}
+    # Write the S3 identity file from environment variables at start-up so
+    # credentials stay in .env rather than in a committed config file.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - >-
+        printf '{"identities":[{"name":"mlflow","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Admin","Read","Write","List","Tagging"]}]}'
+        "$${S3_ACCESS_KEY}" "$${S3_SECRET_KEY}" > /tmp/s3.json
+        && exec weed server -dir=/data -ip.bind=0.0.0.0 -master.volumeSizeLimitMB=1024
+        -s3 -s3.port=8333 -s3.config=/tmp/s3.json
+    volumes:
+      - objectstore-data:/data
+    healthcheck:
+      # Any HTTP answer (even 403 without credentials) means S3 is listening.
+      test: ["CMD-SHELL", "wget -q -S -O - http://127.0.0.1:8333/ 2>&1 | grep -q 'HTTP/'"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  mlflow:
+    build:
+      context: docker/mlflow
+    image: mlops-mlflow:3.18.0
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      objectstore:
+        condition: service_healthy
+    environment:
+      MLFLOW_BACKEND_STORE_URI: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      MLFLOW_S3_ENDPOINT_URL: http://objectstore:8333
+      AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY}
+      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_KEY}
+      AWS_DEFAULT_REGION: us-east-1
+      MLFLOW_ARTIFACT_BUCKET: ${MLFLOW_ARTIFACT_BUCKET:-mlflow-artifacts}
+    command:
+      - /bin/sh
+      - -c
+      - >-
+        python /opt/mlops/ensure_bucket.py
+        && exec mlflow server --host 0.0.0.0 --port 5000
+        --backend-store-uri "$${MLFLOW_BACKEND_STORE_URI}"
+        --serve-artifacts
+        --artifacts-destination "s3://$${MLFLOW_ARTIFACT_BUCKET}"
+    ports:
+      - "127.0.0.1:${MLFLOW_PORT:-5001}:5000"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:5000/health', timeout=3)"
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+
+volumes:
+  postgres-data:
+  objectstore-data:

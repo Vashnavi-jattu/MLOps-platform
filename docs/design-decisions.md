@@ -44,6 +44,20 @@ This document records decisions that affect implementation. Revisit a decision w
 - **Context:** The frontend needs stable, typed contracts and should not access service databases directly.
 - **Consequences:** Breaking changes require a deliberate versioning decision; TypeScript types should be generated from or checked against OpenAPI.
 
+## D-007: Local MLflow listens on host port 5001
+
+- **Status:** Accepted
+- **Decision:** Publish the Docker Compose MLflow server on `127.0.0.1:5001` and use `http://localhost:5001` as the default `tracking.tracking_uri`.
+- **Context:** macOS AirPlay Receiver listens on port 5000, which made the documented default unreachable on the project's development machine.
+- **Consequences:** `MLFLOW_PORT` in `.env` can change the host port; update `tracking.tracking_uri` to match.
+
+## D-008: SeaweedFS replaces MinIO as the local S3 store
+
+- **Status:** Accepted (revisit if MinIO images become available again)
+- **Decision:** Use SeaweedFS (`chrislusf/seaweedfs`, Apache-2.0) as the S3-compatible artifact store in Docker Compose instead of MinIO.
+- **Context:** MinIO's public container images (`minio/minio`, `quay.io/minio/minio`) could no longer be pulled anonymously when MF-016 was implemented. SeaweedFS exposes the same S3 API that MLflow uses.
+- **Consequences:** MLflow proxies artifacts (`--serve-artifacts`), so clients need only the tracking URI and the object store does not depend on a particular S3 product. Cloud releases still target Azure Blob Storage.
+
 ## Open decisions
 
 - Whether training and deployment API operations need durable asynchronous jobs, and when to introduce Redis/RQ.

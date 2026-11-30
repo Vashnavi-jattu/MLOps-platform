@@ -94,7 +94,8 @@ class TrainingSettings(_ConfigModel):
 
 class TrackingSettings(_ConfigModel):
     experiment_name: str = Field(min_length=1)
-    tracking_uri: str = Field(default="http://localhost:5000", min_length=1)
+    # 5001 avoids the macOS AirPlay Receiver, which listens on port 5000.
+    tracking_uri: str = Field(default="http://localhost:5001", min_length=1)
 
 
 class RegistrySettings(_ConfigModel):

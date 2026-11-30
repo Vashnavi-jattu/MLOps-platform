@@ -46,7 +46,7 @@ The MVP includes:
 - Model registration and version retrieval through MLflow Model Registry.
 - A Typer CLI for the core local workflow: initialize/configure, train, inspect runs, register/list models, deploy, check status, and predict.
 - A containerized inference service with health checks and input validation.
-- Local supporting services through Docker Compose where needed, including PostgreSQL and MinIO for persistent MLflow metadata and artifacts.
+- Local supporting services through Docker Compose where needed, including PostgreSQL and an S3-compatible object store (SeaweedFS, replacing MinIO; see D-008) for persistent MLflow metadata and artifacts.
 - Documentation for setup, architecture, configuration, workflow, and known limitations.
 
 The MVP is complete when a user can follow the documented local setup, train and compare models, register a model, serve predictions from the registered model, and retrieve run and model information after a service restart.
@@ -102,6 +102,6 @@ Release boundaries are directional. A capability remains planned until it is imp
 ## Assumptions to revisit
 
 - The initial dataset is the UCI Iranian Churn dataset; its source, CC BY 4.0 license, target, fields, split policy, and limitations are documented in [`dataset.md`](dataset.md).
-- Local development can use Docker Compose for PostgreSQL, MinIO, and MLflow services.
+- Local development can use Docker Compose for PostgreSQL, an S3-compatible store, and MLflow services.
 - The first model family is scikit-learn classification; XGBoost is optional and should be added only if it improves a demonstrated use case.
 - Azure is the target cloud for the eventual hosted release.
