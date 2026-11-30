@@ -1,7 +1,7 @@
 # Use the Python interpreter from the active virtual environment.
 PYTHON ?= python
 
-.PHONY: install data services-up services-down services-logs services-check services-verify lint format-check typecheck test check
+.PHONY: install data services-up services-down services-logs services-check services-verify docker-train-lock docker-train-build docker-train docker-train-test lint format-check typecheck test check
 
 install:
 	$(PYTHON) -m pip install -e ".[dev]"
@@ -32,6 +32,23 @@ services-verify:
 	docker compose down
 	docker compose up -d --wait
 	$(PYTHON) scripts/verify_tracking_persistence.py check
+
+# Pin the training image's dependencies inside its own base image.
+TRAIN_BASE = python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+docker-train-lock:
+	docker run --rm -v "$(CURDIR):/src:ro" $(TRAIN_BASE) sh -c "cp -r /src/pyproject.toml /src/README.md /src/src /tmp/ && cd /tmp && pip install -q --root-user-action=ignore --disable-pip-version-check . && pip freeze --exclude mlops-platform" > docker/training/requirements.lock
+
+# Build the training image with the current commit recorded for lineage.
+docker-train-build:
+	GIT_SHA=$$(git rev-parse HEAD) GIT_DIRTY=$$(test -z "$$(git status --porcelain --untracked-files=no)" && echo false || echo true) docker compose --profile training build trainer
+
+# Train examples/mlops.yaml in the container against the Compose MLflow.
+docker-train: docker-train-build
+	docker compose --profile training run --rm trainer
+
+# End-to-end check: containerized training, then retrieval after exit.
+docker-train-test: docker-train-build
+	MLOPS_DOCKER_TESTS=1 $(PYTHON) -B -m pytest tests/integration -v
 
 lint:
 	$(PYTHON) -m ruff check .

@@ -1,0 +1,21 @@
+# Keep the training image build context small and free of local state.
+.git
+.github
+venv
+.venv
+**/__pycache__
+.mypy_cache
+.pytest_cache
+.ruff_cache
+*.egg-info
+.env
+.env.*
+data
+examples/data
+mlruns
+mlflow.db
+artifacts
+models
+tests
+docs
+docker/mlflow

@@ -7,8 +7,9 @@ Exit codes are documented in docs/cli.md and mlops_platform.errors.
 
 import json
 import logging
+import sys
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stdout
 from dataclasses import asdict, is_dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -263,7 +264,10 @@ def train(
 
     with _cli_operation():
         config = _load(config_path, tracking_uri)
-        result = run_training(config, config_path=config_path, seed_override=seed)
+        # MLflow prints "View run" links to stdout; send them to stderr so
+        # stdout carries only this command's result (valid JSON with -o json).
+        with redirect_stdout(sys.stderr):
+            result = run_training(config, config_path=config_path, seed_override=seed)
 
         def render() -> None:
             typer.echo(

@@ -79,7 +79,10 @@ services:
         && exec mlflow server --host 0.0.0.0 --port 5000
         --backend-store-uri "$${MLFLOW_BACKEND_STORE_URI}"
         --serve-artifacts
+        --allowed-hosts "localhost:*,127.0.0.1:*,mlflow:5000"
         --artifacts-destination "s3://$${MLFLOW_ARTIFACT_BUCKET}"
+    # Host headers are checked to block DNS rebinding: localhost for the
+    # host machine, mlflow:5000 for containers such as the trainer.
     ports:
       - "127.0.0.1:${MLFLOW_PORT:-5001}:5000"
     healthcheck:
@@ -92,6 +95,26 @@ services:
       timeout: 5s
       retries: 30
       start_period: 20s
+
+  trainer:
+    # Reproducible training image (MF-028). Not started by `up`; run it with
+    # `make docker-train` (docker compose --profile training run ...).
+    profiles: ["training"]
+    build:
+      context: .
+      dockerfile: docker/training/Dockerfile
+      args:
+        GIT_SHA: ${GIT_SHA:-unknown}
+        GIT_DIRTY: ${GIT_DIRTY:-unknown}
+    image: mlops-trainer:0.1.0
+    depends_on:
+      mlflow:
+        condition: service_healthy
+    environment:
+      MLOPS_TRACKING_URI: http://mlflow:5000
+    volumes:
+      # The project folder (config + data) is mounted read-only.
+      - ${MLOPS_PROJECT_DIR:-./examples}:/project:ro
 
 volumes:
   postgres-data:

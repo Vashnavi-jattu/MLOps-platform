@@ -2,7 +2,9 @@
 
 import hashlib
 import importlib.metadata
+import os
 import platform
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -70,12 +72,18 @@ def environment_metadata() -> dict[str, Any]:
 def git_metadata(start: str | Path = ".") -> dict[str, str | bool]:
     """Current commit SHA and whether tracked files have uncommitted changes.
 
-    Returns an empty mapping outside a Git checkout or when Git is missing.
+    Outside a Git checkout (for example in the training image), the values
+    come from ``MLOPS_GIT_SHA`` and ``MLOPS_GIT_DIRTY`` when they are set;
+    otherwise the result is empty.
     """
     try:
         sha = _git(start, "rev-parse", "HEAD")
         status = _git(start, "status", "--porcelain", "--untracked-files=no")
     except (OSError, subprocess.CalledProcessError):
+        baked = os.environ.get("MLOPS_GIT_SHA", "")
+        if re.fullmatch(r"[0-9a-f]{40}", baked):
+            dirty = os.environ.get("MLOPS_GIT_DIRTY", "").lower() == "true"
+            return {"git_sha": baked, "git_dirty": dirty}
         return {}
     return {"git_sha": sha, "git_dirty": bool(status)}
 

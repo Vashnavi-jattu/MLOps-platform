@@ -49,4 +49,5 @@ ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["docker: needs Docker and the Compose stack (set MLOPS_DOCKER_TESTS=1)"]
 addopts = "-ra"
