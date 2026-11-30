@@ -9,14 +9,14 @@ import mlflow.sklearn
 from mlflow.exceptions import MlflowException
 from sklearn.pipeline import Pipeline
 
-from mlops_platform.errors import MLOPsError
+from mlops_platform.errors import NotFoundError
 from mlops_platform.serialization import ModelBundle, load_model_bundle
 from mlops_platform.tracking import BUNDLE_ARTIFACT_PATH, tag
 
 COMPARISON_METRICS = ("test_roc_auc", "test_f1", "test_precision", "test_recall")
 
 
-class RunNotFoundError(MLOPsError):
+class RunNotFoundError(NotFoundError):
     """A run ID does not exist or its artifacts cannot be read."""
 
     code = "run_not_found"

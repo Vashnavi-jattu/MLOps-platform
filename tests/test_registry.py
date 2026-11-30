@@ -4,6 +4,7 @@ import mlflow
 import pytest
 
 from mlops_platform.config import load_config
+from mlops_platform.errors import NotFoundError
 from mlops_platform.experiments import RunNotFoundError
 from mlops_platform.registry import (
     RegistrationError,
@@ -59,5 +60,75 @@ def test_rejects_unknown_runs_and_versions(trained):
 
     with pytest.raises(RunNotFoundError):
         register_run(uri, "f" * 32, "test-churn")
-    with pytest.raises(RunNotFoundError):
+    with pytest.raises(NotFoundError):
         get_model_version(uri, "test-churn", "99")
+
+
+@pytest.fixture
+def registered(trained):
+    config, result = trained
+    uri = config.tracking.tracking_uri
+    for run in result.runs:
+        register_run(uri, run.run_id, "test-churn")
+    return uri, result
+
+
+def test_version_history_includes_lineage_and_metrics(registered, churn_csv):
+    from mlops_platform.registry import list_model_versions
+    from mlops_platform.reproducibility import file_sha256
+
+    uri, result = registered
+    versions = list_model_versions(uri, "test-churn")
+
+    assert [v.version for v in versions] == ["2", "1"]
+    oldest = versions[-1]
+    assert oldest.source_run_id == result.runs[0].run_id
+    assert oldest.dataset_sha256 == file_sha256(churn_csv)
+    assert oldest.model_type == "logistic_regression"
+    assert oldest.metrics["test_roc_auc"] == pytest.approx(
+        result.runs[0].test_metrics.roc_auc
+    )
+    assert oldest.status == "READY"
+
+
+def test_aliases_are_assigned_resolved_updated_and_recorded(registered):
+    from mlops_platform.registry import (
+        alias_history,
+        delete_alias,
+        list_registered_models,
+        resolve_alias,
+        set_alias,
+    )
+
+    uri, _ = registered
+    set_alias(uri, "test-churn", "champion", "1")
+    set_alias(uri, "test-churn", "challenger", "2")
+    assert resolve_alias(uri, "test-churn", "champion").version == "1"
+    assert resolve_alias(uri, "test-churn", "challenger").aliases == ["challenger"]
+
+    event = set_alias(uri, "test-churn", "champion", "2", reason="promoted")
+    assert (event.previous_version, event.version) == ("1", "2")
+    assert resolve_alias(uri, "test-churn", "champion").version == "2"
+
+    delete_alias(uri, "test-churn", "challenger")
+    with pytest.raises(NotFoundError):
+        resolve_alias(uri, "test-churn", "challenger")
+
+    history = alias_history(uri, "test-churn")
+    assert [(e.alias, e.version, e.previous_version) for e in history] == [
+        ("champion", "1", None),
+        ("challenger", "2", None),
+        ("champion", "2", "1"),
+        ("challenger", "", "2"),
+    ]
+    summary = list_registered_models(uri)[0]
+    assert summary["aliases"] == {"champion": "2"}
+    assert summary["latest_version"] == "2"
+
+
+def test_alias_to_missing_version_is_rejected(registered):
+    from mlops_platform.registry import set_alias
+
+    uri, _ = registered
+    with pytest.raises(NotFoundError):
+        set_alias(uri, "test-churn", "champion", "42")
