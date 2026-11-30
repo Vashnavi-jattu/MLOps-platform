@@ -36,10 +36,21 @@ mlops models promote churn-project-classifier 1 -c churn-project/mlops.yaml
 | `mlops models list [-c CONFIG] [-o json]` | Lists registered models with their latest version and aliases. |
 | `mlops models show NAME [VERSION \| --alias ALIAS] [-c CONFIG] [-o json]` | Shows one version, the version behind an alias, or every version, with source run, dataset SHA256, Git SHA, and metrics. |
 | `mlops models register RUN_ID [--name NAME] [-c CONFIG] [-o json]` | Registers a finished run's model as a new version (name defaults to `registry.model_name`). |
+| `mlops serve NAME (--version V \| --alias A) [--port 8080]` | Runs the inference API in the foreground for one pinned version. |
+| `mlops deploy NAME VERSION [-c CONFIG] [--port P] [--no-wait] [-o json]` | Starts an inference container (`mlops-serving:0.1.0`, built with `make serving-build`) on the Compose network and waits until `/ready` is healthy. |
+| `mlops deployments status [ID] [-o json]` | Lists deployments with status refreshed from Docker and `/ready` (`starting`, `healthy`, `failed`, `stopped`). |
+| `mlops deployments stop ID [-o json]` | Removes the deployment's container. |
+| `mlops predict ID (--input JSON \| --input-file PATH) [-o json]` | Sends `{"instances": [...]}` (or a bare list) to a healthy deployment and prints labels and probabilities; field errors from the service are listed. |
+| `mlops api [--port 8000]` | Runs the control REST API (`/api/v1`, docs at `/docs`). |
 | `mlops models promote NAME VERSION [-c CONFIG] [-o json]` | Marks the version `challenger`, evaluates the `quality_gates` from the config, and moves `champion` to it only if every gate passes. Each check is printed with its reason. |
 
 `python train.py` in a project made by `mlops init` is equivalent to
 `mlops train`.
+
+Deployment records live in `$MLOPS_HOME/platform.db` (default `~/.mlops`).
+The Docker adapter reads `MLOPS_SERVING_IMAGE`, `MLOPS_DOCKER_NETWORK`, and
+`MLOPS_DEPLOY_TRACKING_URI` (the tracking URI as seen from inside the
+container, default `http://mlflow:5000`).
 
 ## Exit codes
 

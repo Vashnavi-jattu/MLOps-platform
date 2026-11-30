@@ -6,7 +6,7 @@ The platform is planned to include a Python CLI, a FastAPI control API, and a Ne
 
 ## Project status
 
-The product specification is drafted in [`docs/product-specification.md`](docs/product-specification.md). User stories MF-004 through MF-030 are implemented and verified locally:
+The product specification is drafted in [`docs/product-specification.md`](docs/product-specification.md). User stories MF-004 through MF-040 are implemented and verified locally:
 
 - **Foundation (MF-004–MF-010):** package scaffold, Ruff/mypy/pytest/pre-commit, typed YAML configuration, structured logging, Makefile and CI, the Iranian Churn dataset, and dataset schema validation.
 - **Baseline ML pipeline (MF-011–MF-014):** stratified train/validation/test splits, a leakage-safe scikit-learn preprocessing pipeline, logistic regression and random forest with configurable seed and hyperparameters, held-out metrics, and reloadable model bundles with dataset SHA256 and a dependency snapshot.
@@ -14,7 +14,10 @@ The product specification is drafted in [`docs/product-specification.md`](docs/p
 - **Model registry and validation gates (MF-020–MF-024):** finished runs become MLflow model versions with their source run, data fingerprint, and metrics; champion/challenger aliases with recorded history; configurable quality gates (minimum metrics, regression limits, input schema) that must pass before a version becomes champion.
 - **CLI and containerized training (MF-025–MF-030):** `mlops init`, `train`, `runs list/show`, and `models list/show/register/promote`, with help examples, JSON output, and documented exit codes ([`docs/cli.md`](docs/cli.md)); a digest-pinned training image with an end-to-end container test.
 
-The inference service, deployment commands, and control API are planned next (MF-031 onward). The backlog contains 80 user stories, MF-001 through MF-080, tracked as GitHub issues. A feature is considered implemented only after it works and has been verified; roadmap entries are not claims of existing functionality.
+- **Serving and control plane (MF-031–MF-036):** a FastAPI inference service (`/predict`, `/health`, `/ready`, `/metadata`) that loads any compatible registered version, a reusable inference image, a control REST API under `/api/v1` with tracked asynchronous operations, and `mlops deploy`, `deployments status/stop`, and `predict` backed by a Docker deployment adapter, verified end to end.
+- **Dashboard (MF-037–MF-040):** a Next.js app in [`web/`](web/README.md) for projects (create, train), experiments (run comparison charts, lineage), and the model registry (versions, register, quality-gated promotion), all through the control API.
+
+Deployment history UI, authentication, and the Kubernetes and cloud releases are planned next (MF-041 onward). The backlog contains 80 user stories, MF-001 through MF-080, tracked as GitHub issues. A feature is considered implemented only after it works and has been verified; roadmap entries are not claims of existing functionality.
 
 ## Development plan
 
@@ -69,6 +72,18 @@ mlops data validate examples/mlops.yaml
 This checks the selected Iranian Churn schema. It does not train a model or
 make every dataset type compatible; support for additional dataset schemas can
 be added in later stories.
+
+### Serve and deploy
+
+```bash
+make serving-build                                   # inference image
+mlops deploy iranian-churn-classifier 1 -c examples/mlops.yaml
+mlops deployments status
+mlops predict DEPLOYMENT_ID --input-file rows.json
+mlops deployments stop DEPLOYMENT_ID
+```
+
+`mlops serve NAME --alias champion` runs the inference API without Docker, and `mlops api` starts the control API (OpenAPI docs at http://127.0.0.1:8000/docs) used by the dashboard in [`web/`](web/README.md).
 
 ### Train, register, and promote
 

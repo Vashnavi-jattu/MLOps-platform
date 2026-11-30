@@ -2,7 +2,7 @@
 
 ## Status
 
-This is the initial contract draft for MF-003, based on the [product specification](product-specification.md) and [architecture](architecture.md). The `mlops.yaml` schema, `init`, `config validate`, `data validate`, `train`, `runs list/show`, and `models list/show/register/promote` are implemented (MF-006 to MF-030; see `docs/cli.md`). `deploy`, `deployments status`, and `predict` are not implemented yet. REST endpoints and other future interfaces remain planned, not guarantees of current behavior. Refine contracts with a design decision before changing them after implementation begins.
+This is the initial contract draft for MF-003, based on the [product specification](product-specification.md) and [architecture](architecture.md). The `mlops.yaml` schema, `init`, `config validate`, `data validate`, `train`, `runs list/show`, and `models list/show/register/promote` are implemented (MF-006 to MF-030; see `docs/cli.md`). `serve`, `deploy`, `deployments status/stop`, `predict`, and `api` are implemented in MF-031 to MF-036. The REST routes below are implemented by `mlops_platform.api.app` (live OpenAPI at `/docs`); differences from this draft are listed under "Implemented API notes". REST endpoints and other future interfaces remain planned, not guarantees of current behavior. Refine contracts with a design decision before changing them after implementation begins.
 
 ## Naming
 
@@ -216,6 +216,24 @@ Deploy that immutable version and request predictions:
 ```
 
 The numeric metric and prediction values above illustrate shape only; they are not benchmark results or expected model performance.
+
+## Implemented API notes
+
+- Runs and models use the platform tracking server (`MLOPS_TRACKING_URI`), so
+  `GET /api/v1/runs` takes `project_id` as a query parameter and
+  `GET /api/v1/runs/{run_id}` needs none.
+- `POST /api/v1/projects` accepts either `{"config": {...}}` (saved as
+  `$MLOPS_HOME/projects/<name>/mlops.yaml`) or `{"config_path": "..."}`.
+- `POST /api/v1/projects/{id}/runs` and `POST /api/v1/deployments` return
+  `202` with `operation_id` and `status_url`; poll
+  `GET /api/v1/operations/{id}` (`pending`, `running`, `succeeded`,
+  `failed`).
+- Extra routes: `GET /api/v1/models/{name}/versions`,
+  `POST /api/v1/models/{name}/versions/{version}/promote` (409 with every
+  gate check when rejected), `DELETE /api/v1/deployments/{id}`, and
+  `GET /api/v1/operations`.
+- The inference service itself exposes `POST /predict`, `GET /health`,
+  `GET /ready`, and `GET /metadata`.
 
 ## Error response shape
 
