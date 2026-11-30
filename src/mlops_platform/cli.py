@@ -476,7 +476,7 @@ def models_register(
             )
             typer.echo(
                 f"Promote it with: mlops models promote {version.name} "
-                f"{version.version}"
+                f"{version.version} -c {config_path}"
             )
 
         _emit(output, version, render)

@@ -6,14 +6,15 @@ The platform is planned to include a Python CLI, a FastAPI control API, and a Ne
 
 ## Project status
 
-The product specification is drafted in [`docs/product-specification.md`](docs/product-specification.md). User stories MF-004 through MF-020 are implemented and verified locally:
+The product specification is drafted in [`docs/product-specification.md`](docs/product-specification.md). User stories MF-004 through MF-030 are implemented and verified locally:
 
 - **Foundation (MF-004–MF-010):** package scaffold, Ruff/mypy/pytest/pre-commit, typed YAML configuration, structured logging, Makefile and CI, the Iranian Churn dataset, and dataset schema validation.
 - **Baseline ML pipeline (MF-011–MF-014):** stratified train/validation/test splits, a leakage-safe scikit-learn preprocessing pipeline, logistic regression and random forest with configurable seed and hyperparameters, held-out metrics, and reloadable model bundles with dataset SHA256 and a dependency snapshot.
 - **Experiment tracking (MF-015–MF-019):** a Docker Compose MLflow server backed by PostgreSQL and an S3-compatible store (SeaweedFS, because MinIO images are no longer public), persistence across restarts, per-run parameters, metrics, duration, status, lineage, and evaluation artifacts, plus run comparison and artifact restore.
-- **Model registry (MF-020):** finished runs can be registered as MLflow model versions that keep their source run ID.
+- **Model registry and validation gates (MF-020–MF-024):** finished runs become MLflow model versions with their source run, data fingerprint, and metrics; champion/challenger aliases with recorded history; configurable quality gates (minimum metrics, regression limits, input schema) that must pass before a version becomes champion.
+- **CLI and containerized training (MF-025–MF-030):** `mlops init`, `train`, `runs list/show`, and `models list/show/register/promote`, with help examples, JSON output, and documented exit codes ([`docs/cli.md`](docs/cli.md)); a digest-pinned training image with an end-to-end container test.
 
-The CLI currently provides `config validate` and `data validate`; `init`, `train`, `runs`, and `models` commands are planned in MF-025–MF-027. The backlog contains 80 user stories, MF-001 through MF-080, tracked as GitHub issues. A feature is considered implemented only after it works and has been verified; roadmap entries are not claims of existing functionality.
+The inference service, deployment commands, and control API are planned next (MF-031 onward). The backlog contains 80 user stories, MF-001 through MF-080, tracked as GitHub issues. A feature is considered implemented only after it works and has been verified; roadmap entries are not claims of existing functionality.
 
 ## Development plan
 
@@ -69,13 +70,17 @@ This checks the selected Iranian Churn schema. It does not train a model or
 make every dataset type compatible; support for additional dataset schemas can
 be added in later stories.
 
-### Track experiments
+### Train, register, and promote
 
 ```bash
 make services-up                  # MLflow on http://localhost:5001
-make services-check
-python scripts/compare_experiments.py examples/mlops.yaml
+mlops train -c examples/mlops.yaml
+mlops runs list -c examples/mlops.yaml
+mlops models register RUN_ID -c examples/mlops.yaml
+mlops models promote iranian-churn-classifier 1 -c examples/mlops.yaml
 ```
+
+`mlops init my-project` scaffolds a new project, and `make docker-train` runs the same training in the pinned Docker image. See [`docs/cli.md`](docs/cli.md) for every command and its exit codes.
 
 See [`docs/experiment-tracking.md`](docs/experiment-tracking.md) for what each run records, persistence checks, and model registration.
 

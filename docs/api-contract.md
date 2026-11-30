@@ -2,7 +2,7 @@
 
 ## Status
 
-This is the initial contract draft for MF-003, based on the [product specification](product-specification.md) and [architecture](architecture.md). The `mlops.yaml` schema and `mlops config validate` command are implemented in MF-006. The `mlops data validate` command checks the selected Iranian Churn CSV schema for MF-010. REST endpoints and other future interfaces remain planned, not guarantees of current behavior. Refine contracts with a design decision before changing them after implementation begins.
+This is the initial contract draft for MF-003, based on the [product specification](product-specification.md) and [architecture](architecture.md). The `mlops.yaml` schema, `init`, `config validate`, `data validate`, `train`, `runs list/show`, and `models list/show/register/promote` are implemented (MF-006 to MF-030; see `docs/cli.md`). `deploy`, `deployments status`, and `predict` are not implemented yet. REST endpoints and other future interfaces remain planned, not guarantees of current behavior. Refine contracts with a design decision before changing them after implementation begins.
 
 ## Naming
 
@@ -93,6 +93,7 @@ registry:
 | `tracking.experiment_name` | string | Defaults to `project.name` | Non-empty MLflow experiment name. |
 | `tracking.tracking_uri` | string | Defaults to `http://localhost:5001` (the Docker Compose MLflow port) | Non-empty tracking location; credentials are supplied separately. |
 | `registry.model_name` | string | Defaults to `project.name` | Non-empty registered model name. |
+| `quality_gates` | mapping | Optional; see `docs/cli.md` | `min_metrics`, `max_regression` (metric names `test_`/`validation_` + precision, recall, f1, roc_auc; values 0–1), `require_schema_match`, `baseline_alias`. |
 
 Categorical/numeric column overrides, additional hyperparameters, and remote credential configuration are deferred until a supported use case requires them.
 

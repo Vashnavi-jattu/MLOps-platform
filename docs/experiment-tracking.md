@@ -53,8 +53,8 @@ Any `tracking.tracking_uri` that MLflow accepts works the same way.
 
 `mlops_platform.training.run_training(config, config_path=...)` trains every
 model in `training.models` and creates one MLflow run per model, grouped by
-an `mlops.session_id` tag. (The `mlops train` command arrives in MF-026; until
-then call the core service from Python or use the script below.)
+an `mlops.session_id` tag. `mlops train` (see `docs/cli.md`) calls it for
+you.
 
 | Kind | Recorded |
 | --- | --- |
@@ -101,7 +101,9 @@ print(version.name, version.version, version.source_run_id)
 
 Only runs that finished successfully and logged a model can be registered.
 Each version keeps its source run ID (MLflow's `run_id` and the
-`mlops.source_run_id` tag). CLI commands for runs and models arrive in MF-027.
+`mlops.source_run_id` tag). From the shell, use `mlops models register
+RUN_ID`, then `mlops models promote NAME VERSION` to apply the quality gates
+and move the `champion` alias (MF-021 to MF-024, see `docs/cli.md`).
 
 ## Known limitations
 
