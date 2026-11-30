@@ -191,7 +191,9 @@ def _train_and_log(
                 roc_curve_points(trained.pipeline, splits.X_test, splits.y_test),
                 "test",
             )
-            _log_model(trained, features, splits, seed, dataset_sha256, test)
+            model_uri = _log_model(
+                trained, features, splits, seed, dataset_sha256, test
+            )
         except Exception as exc:
             duration = time.perf_counter() - started
             mlflow.log_metric("duration_seconds", duration)
@@ -216,7 +218,7 @@ def _train_and_log(
         duration_seconds=duration,
         test_metrics=test,
         validation_metrics=validation,
-        artifact_uri=f"runs:/{run.info.run_id}/{MODEL_ARTIFACT_PATH}",
+        artifact_uri=model_uri,
     )
 
 
@@ -227,11 +229,16 @@ def _log_model(
     seed: int,
     dataset_sha256: str,
     test: EvaluationMetrics,
-) -> None:
-    """Log the MLflow model and the MF-014 bundle for the fitted pipeline."""
+) -> str:
+    """Log the MLflow model and MF-014 bundle; return the model's URI.
+
+    MLflow 3 stores models as "logged models" outside the run's artifact
+    folder, so the returned ``models:/<model_id>`` URI (also saved as the
+    ``mlops.model_uri`` run tag) is the reliable way to load the model again.
+    """
     example = splits.X_train.head(5)
     signature = infer_signature(example, trained.pipeline.predict(example))
-    mlflow.sklearn.log_model(
+    info = mlflow.sklearn.log_model(
         trained.pipeline,
         name=MODEL_ARTIFACT_PATH,
         signature=signature,
@@ -250,3 +257,6 @@ def _log_model(
             metrics={"test": test.scalar_metrics()},
         )
         mlflow.log_artifacts(str(bundle), BUNDLE_ARTIFACT_PATH)
+    model_uri: str = info.model_uri
+    mlflow.set_tag(tag("model_uri"), model_uri)
+    return model_uri
