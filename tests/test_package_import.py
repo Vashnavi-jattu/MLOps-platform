@@ -2,6 +2,7 @@
 
 import contextlib
 import io
+import re
 import unittest
 
 import mlops_platform
@@ -20,7 +21,10 @@ class PackageImportTests(unittest.TestCase):
             result = main([])
 
         self.assertEqual(result, 0)
-        self.assertIn("Usage: mlops", output.getvalue())
+        # CI terminals (for example GitHub Actions) get colored help text, so
+        # strip ANSI escape codes before checking the content.
+        plain = re.sub(r"\x1b\[[0-9;]*m", "", output.getvalue())
+        self.assertIn("Usage: mlops", plain)
 
 
 if __name__ == "__main__":
