@@ -1,7 +1,7 @@
 """Typed loading and validation for MLOPs YAML project configuration."""
 
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 import yaml
 from pydantic import (
@@ -102,6 +102,45 @@ class RegistrySettings(_ConfigModel):
     model_name: str = Field(min_length=1)
 
 
+# Gate metrics are held-out metrics logged by training (MF-017).
+GateMetric = Literal[
+    "test_precision",
+    "test_recall",
+    "test_f1",
+    "test_roc_auc",
+    "validation_precision",
+    "validation_recall",
+    "validation_f1",
+    "validation_roc_auc",
+]
+MetricThreshold = Annotated[float, Field(ge=0, le=1)]
+
+
+def _default_min_metrics() -> dict[GateMetric, float]:
+    return {"test_roc_auc": 0.75, "test_f1": 0.5}
+
+
+def _default_max_regression() -> dict[GateMetric, float]:
+    return {"test_roc_auc": 0.01, "test_f1": 0.02}
+
+
+class QualityGateSettings(_ConfigModel):
+    """Rules a model version must pass before it can become champion (MF-023)."""
+
+    # Each metric must be at least this value.
+    min_metrics: dict[GateMetric, MetricThreshold] = Field(
+        default_factory=_default_min_metrics
+    )
+    # Each metric may drop by at most this much compared with the baseline.
+    max_regression: dict[GateMetric, MetricThreshold] = Field(
+        default_factory=_default_max_regression
+    )
+    # The model's input signature must match the dataset's feature columns.
+    require_schema_match: bool = True
+    # The alias whose version is the regression baseline.
+    baseline_alias: str = Field(default="champion", min_length=1)
+
+
 class ProjectConfig(_ConfigModel):
     schema_version: Literal[1]
     project: ProjectSettings
@@ -109,6 +148,7 @@ class ProjectConfig(_ConfigModel):
     training: TrainingSettings
     tracking: TrackingSettings
     registry: RegistrySettings
+    quality_gates: QualityGateSettings = Field(default_factory=QualityGateSettings)
 
     @model_validator(mode="before")
     @classmethod
