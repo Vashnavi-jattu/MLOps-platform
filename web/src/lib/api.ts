@@ -1,6 +1,8 @@
 // Typed client for the MLOPs control API (/api/v1). The dashboard only talks
 // to this API; it never reaches MLflow, the database, or Docker directly.
 
+import { getToken } from "./auth";
+
 export const API_BASE_URL = (
   process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000/api/v1"
 ).replace(/\/$/, "");
@@ -145,10 +147,15 @@ export interface Health {
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
+  const token = getToken();
   try {
     response = await fetch(`${API_BASE_URL}${path}`, {
       ...init,
-      headers: { "Content-Type": "application/json", ...init?.headers },
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...init?.headers,
+      },
       cache: "no-store",
     });
   } catch {
@@ -175,6 +182,7 @@ const enc = encodeURIComponent;
 
 export const api = {
   health: () => request<Health>("/health"),
+  me: () => request<{ name: string; role: "viewer" | "operator" | "admin" }>("/auth/me"),
   projects: () => request<ProjectSummary[]>("/projects"),
   project: (id: string) => request<ProjectSummary>(`/projects/${enc(id)}`),
   createProject: (config: Record<string, unknown>) =>

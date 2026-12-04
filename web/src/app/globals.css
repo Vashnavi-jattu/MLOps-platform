@@ -137,6 +137,26 @@ h3 {
   font-weight: 600;
 }
 
+.nav-footer {
+  margin-top: 2rem;
+  border-top: 1px solid var(--border);
+  padding-top: 1rem;
+}
+
+.auth-form {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.link-button {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+
 .content {
   padding: 2rem;
   max-width: 1200px;
@@ -178,6 +198,15 @@ h3 {
 
   .nav-links.open {
     display: grid;
+  }
+
+  .nav-footer {
+    display: none;
+    margin-top: 0.75rem;
+  }
+
+  .nav-footer.open {
+    display: block;
   }
 
   .content {

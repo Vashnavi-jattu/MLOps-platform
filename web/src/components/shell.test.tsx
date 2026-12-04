@@ -7,6 +7,7 @@ import { isActive, Nav } from "./Nav";
 import { EmptyState, ErrorState, LoadingState } from "./states";
 
 vi.mock("next/navigation", () => ({ usePathname: () => "/projects/churn" }));
+vi.mock("./AuthPanel", () => ({ AuthPanel: () => null }));
 
 describe("navigation", () => {
   it("marks the section that contains the current page", () => {

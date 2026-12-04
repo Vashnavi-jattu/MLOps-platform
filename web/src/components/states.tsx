@@ -41,6 +41,9 @@ export function ErrorState({ error, onRetry }: { error: ApiError; onRetry?: () =
     <div className="state state-error" role="alert">
       <h3>{errorTitle(error)}</h3>
       <p>{error.message}</p>
+      {error.status === 401 ? (
+        <p className="hint">Use “Sign in with a token” in the navigation.</p>
+      ) : null}
       {error.details.length > 0 ? (
         <ul className="error-details">
           {error.details.map((detail, i) => (
@@ -66,6 +69,8 @@ export function ErrorState({ error, onRetry }: { error: ApiError; onRetry?: () =
 function errorTitle(error: ApiError): string {
   if (error.status === 0) return "Can't reach the API";
   if (error.code === "quality_gate_failed") return "Promotion rejected by quality gates";
+  if (error.status === 401) return "Sign in required";
+  if (error.status === 403) return "Not allowed for your role";
   if (error.status === 404) return "Not found";
   if (error.status === 422) return "Please fix the highlighted problems";
   return "Something went wrong";

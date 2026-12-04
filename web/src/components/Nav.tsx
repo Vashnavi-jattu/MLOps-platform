@@ -4,6 +4,8 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
 
+import { AuthPanel } from "./AuthPanel";
+
 const LINKS = [
   { href: "/", label: "Overview" },
   { href: "/projects", label: "Projects" },
@@ -49,6 +51,9 @@ export function Nav() {
           </li>
         ))}
       </ul>
+      <div className={open ? "nav-footer open" : "nav-footer"}>
+        <AuthPanel />
+      </div>
     </nav>
   );
 }
