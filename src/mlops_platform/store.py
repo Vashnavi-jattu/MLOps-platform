@@ -38,6 +38,24 @@ CREATE TABLE IF NOT EXISTS operations (
     result TEXT,
     error TEXT
 );
+CREATE TABLE IF NOT EXISTS api_tokens (
+    name TEXT PRIMARY KEY,
+    role TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL,
+    revoked_at TEXT
+);
+CREATE TABLE IF NOT EXISTS audit_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    role TEXT,
+    method TEXT NOT NULL,
+    path TEXT NOT NULL,
+    status_code INTEGER NOT NULL,
+    outcome TEXT NOT NULL,
+    request_id TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS deployment_events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     deployment_id TEXT NOT NULL,
@@ -297,6 +315,86 @@ class PlatformStore:
                 "SELECT * FROM deployments ORDER BY created_at DESC"
             ).fetchall()
         return [DeploymentRecord(**dict(row)) for row in rows]
+
+    # --------------------------------------------------------- API tokens
+
+    def add_token(self, name: str, role: str, token_hash: str) -> None:
+        try:
+            with self._tx() as db:
+                db.execute(
+                    "INSERT INTO api_tokens (name, role, token_hash, created_at) "
+                    "VALUES (?, ?, ?, ?)",
+                    (name, role, token_hash, utc_now()),
+                )
+        except sqlite3.IntegrityError as exc:
+            raise ConflictError(f"A token named '{name}' already exists.") from exc
+
+    def active_tokens(self) -> list[dict[str, Any]]:
+        with self._tx() as db:
+            rows = db.execute(
+                "SELECT name, role, token_hash FROM api_tokens WHERE revoked_at IS NULL"
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def list_tokens(self) -> list[dict[str, Any]]:
+        """Token names and roles; hashes are never returned."""
+        with self._tx() as db:
+            rows = db.execute(
+                "SELECT name, role, created_at, revoked_at FROM api_tokens ORDER BY name"
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def revoke_token(self, name: str) -> None:
+        with self._tx() as db:
+            cursor = db.execute(
+                "UPDATE api_tokens SET revoked_at = ? "
+                "WHERE name = ? AND revoked_at IS NULL",
+                (utc_now(), name),
+            )
+        if cursor.rowcount == 0:
+            raise NotFoundError(f"No active token named '{name}'.")
+
+    # ---------------------------------------------------------- audit log
+
+    def record_audit(
+        self,
+        *,
+        actor: str,
+        role: str | None,
+        method: str,
+        path: str,
+        status_code: int,
+        request_id: str,
+    ) -> None:
+        outcome = (
+            "denied"
+            if status_code in (401, 403)
+            else "succeeded"
+            if status_code < 400
+            else "failed"
+        )
+        with self._tx() as db:
+            db.execute(
+                "INSERT INTO audit_log (at, actor, role, method, path, status_code, "
+                "outcome, request_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    utc_now(),
+                    actor,
+                    role,
+                    method,
+                    path,
+                    status_code,
+                    outcome,
+                    request_id,
+                ),
+            )
+
+    def audit_log(self, limit: int = 200) -> list[dict[str, Any]]:
+        with self._tx() as db:
+            rows = db.execute(
+                "SELECT * FROM audit_log ORDER BY id DESC LIMIT ?", (limit,)
+            ).fetchall()
+        return [dict(row) for row in rows]
 
     def close(self) -> None:
         self._db.close()

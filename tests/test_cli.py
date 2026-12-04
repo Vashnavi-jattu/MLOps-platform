@@ -304,3 +304,26 @@ def test_deploy_and_predict_errors(capsys, project_config_path, fake_runtime):
     assert code == 2 and "exactly one" in err
     code, _, err = run_cli(capsys, "predict", "nope", "--input", "{bad")
     assert code == 2 and "valid JSON" in err
+
+
+# ------------------------------------------------------------- auth (MF-042)
+
+
+def test_auth_token_commands(capsys, tmp_path, monkeypatch):
+    monkeypatch.setenv("MLOPS_HOME", str(tmp_path / "home"))
+
+    code, out, _ = run_cli(capsys, "auth", "create-token", "ci", "--role", "operator")
+    assert code == 0
+    token = out.strip().splitlines()[-1]
+    assert token.startswith("mlops_")
+
+    tokens = json_out(capsys, "auth", "list-tokens")
+    assert tokens == [
+        {**tokens[0], "name": "ci", "role": "operator", "revoked_at": None}
+    ]
+    assert token not in json.dumps(tokens)
+
+    assert run_cli(capsys, "auth", "create-token", "ci")[0] == 4  # duplicate
+    assert run_cli(capsys, "auth", "create-token", "x", "--role", "root")[0] == 2
+    assert run_cli(capsys, "auth", "revoke-token", "ci")[0] == 0
+    assert run_cli(capsys, "auth", "revoke-token", "ci")[0] == 5

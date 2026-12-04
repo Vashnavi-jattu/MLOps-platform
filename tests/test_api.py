@@ -8,6 +8,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mlops_platform.api.app import ApiSettings, create_api
+from mlops_platform.auth import create_token
+from mlops_platform.store import PlatformStore
 from tests.conftest import sample_instance
 from tests.fakes import ImmediateExecutor, InProcessBackend
 
@@ -29,7 +31,8 @@ def api(tmp_path, project_config_path, monkeypatch):
         projects_dir=tmp_path / "projects",
     )
     app = create_api(settings, backend=backend, executor=ImmediateExecutor())
-    with TestClient(app) as client:
+    token = create_token(PlatformStore(settings.store_path), "test-admin", "admin")
+    with TestClient(app, headers={"Authorization": f"Bearer {token}"}) as client:
         yield client, project_config_path
 
 

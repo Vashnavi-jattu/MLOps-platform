@@ -22,13 +22,22 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from fastapi import APIRouter, FastAPI, Query, Request
+from fastapi import APIRouter, Depends, FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from mlops_platform import __version__
+from mlops_platform.auth import (
+    ANONYMOUS_READER,
+    LOCAL_ADMIN,
+    AuthenticationError,
+    PermissionDeniedError,
+    Principal,
+    Role,
+    authenticate,
+)
 from mlops_platform.deployments import (
     DeploymentBackend,
     DeploymentService,
@@ -68,6 +77,10 @@ class ApiSettings:
         default_factory=lambda: default_store_path().parent / "projects"
     )
     cors_origins: list[str] = field(default_factory=lambda: ["http://localhost:3000"])
+    # Require API tokens (MF-042). Disable only for throwaway local setups.
+    auth_enabled: bool = True
+    # Let anyone read (GET) without a token, e.g. for a public demo.
+    public_read: bool = False
 
     @classmethod
     def from_env(cls) -> "ApiSettings":
@@ -80,6 +93,8 @@ class ApiSettings:
                 os.environ.get("MLOPS_PROJECTS_DIR", defaults.projects_dir)
             ),
             cors_origins=origins.split(",") if origins else defaults.cors_origins,
+            auth_enabled=os.environ.get("MLOPS_AUTH", "enabled").lower() != "disabled",
+            public_read=os.environ.get("MLOPS_PUBLIC_READ", "false").lower() == "true",
         )
 
 
@@ -122,6 +137,8 @@ class PredictionRequest(_Strict):
 
 
 _STATUS_BY_ERROR: list[tuple[type[MLOPsError], int]] = [
+    (AuthenticationError, 401),
+    (PermissionDeniedError, 403),
     (NotFoundError, 404),
     (ConflictError, 409),
     (LifecycleError, 409),
@@ -154,8 +171,69 @@ def create_api(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
         allow_methods=["GET", "POST", "DELETE"],
-        allow_headers=["Content-Type"],
+        allow_headers=["Content-Type", "Authorization"],
     )
+
+    def principal_for(request: Request) -> Principal | None:
+        """Who is calling: a token's owner, or None when no token was sent."""
+        if not settings.auth_enabled:
+            return LOCAL_ADMIN
+        header = request.headers.get("authorization", "")
+        scheme, _, token = header.partition(" ")
+        if not header:
+            return None
+        if scheme.lower() != "bearer" or not token:
+            raise AuthenticationError("Use 'Authorization: Bearer <token>'.")
+        return authenticate(store, token.strip())
+
+    def authorize(request: Request) -> Principal:
+        """Reads need a viewer (or public read); writes need an operator."""
+        required: Role = "viewer" if request.method == "GET" else "operator"
+        try:
+            principal = principal_for(request)
+        except AuthenticationError:
+            request.state.actor = None
+            raise
+        if principal is None:
+            if required == "viewer" and settings.public_read:
+                principal = ANONYMOUS_READER
+            else:
+                request.state.actor = None
+                raise AuthenticationError(
+                    "This API requires a token. Create one with "
+                    "'mlops auth create-token NAME --role operator'."
+                )
+        request.state.actor = principal
+        if not principal.allows(required):
+            raise PermissionDeniedError(
+                f"The '{principal.role}' role cannot {request.method} this resource; "
+                f"'{required}' is required."
+            )
+        return principal
+
+    def require_admin(principal: Principal = Depends(authorize)) -> Principal:
+        if not principal.allows("admin"):
+            raise PermissionDeniedError("This action requires the 'admin' role.")
+        return principal
+
+    @app.middleware("http")
+    async def audit(request: Request, call_next: Any) -> Any:
+        """Record every write and every denied request with its actor."""
+        response = await call_next(request)
+        is_api = request.url.path.startswith("/api/v1/")
+        denied = response.status_code in (401, 403)
+        if is_api and (request.method not in ("GET", "HEAD", "OPTIONS") or denied):
+            actor: Principal | None = getattr(request.state, "actor", None)
+            store.record_audit(
+                actor=actor.name if actor else "anonymous",
+                role=actor.role if actor else None,
+                method=request.method,
+                path=request.url.path,
+                status_code=response.status_code,
+                request_id=response.headers.get("x-request-id", uuid4().hex),
+            )
+        return response
+
     app.state.store = store
     app.state.executor = pool
     app.state.deployments = deployments
@@ -183,7 +261,8 @@ def create_api(
         logger.exception("Unexpected API failure")
         return _error(500, "internal_error", "Unexpected server error.")
 
-    router = APIRouter(prefix="/api/v1")
+    public = APIRouter(prefix="/api/v1")
+    router = APIRouter(prefix="/api/v1", dependencies=[Depends(authorize)])
 
     def submit(
         kind: str,
@@ -222,7 +301,7 @@ def create_api(
 
     # ---------------------------------------------------------- health
 
-    @router.get("/health", tags=["health"])
+    @public.get("/health", tags=["health"])
     def health() -> dict[str, Any]:
         from mlops_platform.tracking import ensure_tracking_available
 
@@ -235,7 +314,23 @@ def create_api(
             "status": "ok",
             "service_version": __version__,
             "tracking": {"uri": uri, "status": tracking},
+            "auth": {
+                "enabled": settings.auth_enabled,
+                "public_read": settings.public_read,
+            },
         }
+
+    @router.get("/auth/me", tags=["auth"])
+    def me(request: Request) -> dict[str, Any]:
+        principal: Principal = request.state.actor
+        return {"name": principal.name, "role": principal.role}
+
+    @router.get("/audit", tags=["auth"])
+    def audit_log(
+        limit: int = Query(default=200, ge=1, le=1000),
+        _: Principal = Depends(require_admin),
+    ) -> list[dict[str, Any]]:
+        return store.audit_log(limit)
 
     # -------------------------------------------------------- projects
 
@@ -394,6 +489,7 @@ def create_api(
     def operation(operation_id: str) -> dict[str, Any]:
         return asdict(store.get_operation(operation_id))
 
+    app.include_router(public)
     app.include_router(router)
     return app
 

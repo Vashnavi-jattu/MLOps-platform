@@ -590,6 +590,7 @@ def serve(
     epilog=_examples(
         "mlops api",
         "MLOPS_CORS_ORIGINS=http://localhost:3000 mlops api --port 8000",
+        "MLOPS_PUBLIC_READ=true mlops api   # read-only demo without tokens",
     ),
 )
 def api_server(
@@ -600,7 +601,11 @@ def api_server(
         typer.Option(envvar="MLOPS_TRACKING_URI", help="MLflow tracking server."),
     ] = "http://localhost:5001",
 ) -> None:
-    """Run the control REST API (OpenAPI docs at /docs)."""
+    """Run the control REST API (OpenAPI docs at /docs).
+
+    Requests need a token from 'mlops auth create-token' unless
+    MLOPS_PUBLIC_READ=true (reads only) or MLOPS_AUTH=disabled (local only).
+    """
     import os
 
     import uvicorn
@@ -784,6 +789,69 @@ def predict(
                 typer.echo(f"  [{index}] label={item['label']}  probability={shown}")
 
         _emit(output, body, render)
+
+
+# ---------------------------------------------------------- auth (MF-042)
+
+auth_app = typer.Typer(help="Manage control API tokens.", no_args_is_help=True)
+app.add_typer(auth_app, name="auth")
+
+
+@auth_app.command(
+    "create-token",
+    epilog=_examples(
+        "mlops auth create-token dashboard --role operator",
+        "mlops auth create-token alice --role admin",
+    ),
+)
+def auth_create_token(
+    name: Annotated[str, typer.Argument(help="A unique name for the token's owner.")],
+    role: Annotated[str, typer.Option(help="viewer, operator, or admin.")] = "viewer",
+) -> None:
+    """Create an API token. It is printed once; store it somewhere safe."""
+    from mlops_platform.auth import ROLES, create_token
+    from mlops_platform.store import PlatformStore
+
+    with _cli_operation():
+        if role not in ROLES:
+            raise MLOPsError(f"--role must be one of: {', '.join(ROLES)}.")
+        token = create_token(PlatformStore(), name, role)
+        typer.echo(f"Created {role} token '{name}'. It will not be shown again:")
+        typer.echo(token)
+
+
+@auth_app.command("list-tokens")
+def auth_list_tokens(output: OutputOption = OutputFormat.text) -> None:
+    """List token names, roles, and whether they are revoked."""
+    from mlops_platform.store import PlatformStore
+
+    with _cli_operation():
+        tokens = PlatformStore().list_tokens()
+
+        def render() -> None:
+            if not tokens:
+                typer.echo("No tokens yet. Create one with: mlops auth create-token")
+            for token in tokens:
+                state = (
+                    f"revoked {token['revoked_at']}"
+                    if token["revoked_at"]
+                    else "active"
+                )
+                typer.echo(f"{token['name']:20} {token['role']:9} {state}")
+
+        _emit(output, tokens, render)
+
+
+@auth_app.command("revoke-token")
+def auth_revoke_token(
+    name: Annotated[str, typer.Argument(help="Token name to revoke.")],
+) -> None:
+    """Revoke a token immediately."""
+    from mlops_platform.store import PlatformStore
+
+    with _cli_operation():
+        PlatformStore().revoke_token(name)
+        typer.echo(f"Revoked token '{name}'.")
 
 
 def main(argv: Sequence[str] | None = None) -> int:
