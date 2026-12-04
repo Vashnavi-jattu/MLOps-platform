@@ -41,7 +41,10 @@ mlops models promote churn-project-classifier 1 -c churn-project/mlops.yaml
 | `mlops deployments status [ID] [-o json]` | Lists deployments with status refreshed from Docker and `/ready` (`starting`, `healthy`, `failed`, `stopped`). |
 | `mlops deployments stop ID [-o json]` | Removes the deployment's container. |
 | `mlops predict ID (--input JSON \| --input-file PATH) [-o json]` | Sends `{"instances": [...]}` (or a bare list) to a healthy deployment and prints labels and probabilities; field errors from the service are listed. |
-| `mlops api [--port 8000]` | Runs the control REST API (`/api/v1`, docs at `/docs`). |
+| `mlops api [--port 8000]` | Runs the control REST API (`/api/v1`, docs at `/docs`). Requests need a bearer token unless `MLOPS_PUBLIC_READ=true` (reads only) or `MLOPS_AUTH=disabled` (local throwaway setups). |
+| `mlops auth create-token NAME --role viewer\|operator\|admin` | Creates an API token, printed once; only its SHA-256 hash is stored. |
+| `mlops auth list-tokens [-o json]` | Lists token names, roles, and revocation times. |
+| `mlops auth revoke-token NAME` | Revokes a token immediately. |
 | `mlops models promote NAME VERSION [-c CONFIG] [-o json]` | Marks the version `challenger`, evaluates the `quality_gates` from the config, and moves `champion` to it only if every gate passes. Each check is printed with its reason. |
 
 `python train.py` in a project made by `mlops init` is equivalent to
@@ -51,6 +54,17 @@ Deployment records live in `$MLOPS_HOME/platform.db` (default `~/.mlops`).
 The Docker adapter reads `MLOPS_SERVING_IMAGE`, `MLOPS_DOCKER_NETWORK`, and
 `MLOPS_DEPLOY_TRACKING_URI` (the tracking URI as seen from inside the
 container, default `http://mlflow:5000`).
+
+## API roles
+
+| Role | Can |
+| --- | --- |
+| viewer | Read projects, runs, models, deployments, releases, and operations. |
+| operator | Also create projects, train, register, promote, deploy, stop, predict, and request or deploy releases. |
+| admin | Also approve or reject other people's releases and read `GET /api/v1/audit`. |
+
+Every write and every denied request is recorded in the audit log with the
+actor, role, method, path, status code, and outcome.
 
 ## Exit codes
 

@@ -6,7 +6,7 @@ The platform is planned to include a Python CLI, a FastAPI control API, and a Ne
 
 ## Project status
 
-The product specification is drafted in [`docs/product-specification.md`](docs/product-specification.md). User stories MF-004 through MF-040 are implemented and verified locally:
+The product specification is drafted in [`docs/product-specification.md`](docs/product-specification.md). User stories MF-004 through MF-050 are implemented and verified locally:
 
 - **Foundation (MF-004–MF-010):** package scaffold, Ruff/mypy/pytest/pre-commit, typed YAML configuration, structured logging, Makefile and CI, the Iranian Churn dataset, and dataset schema validation.
 - **Baseline ML pipeline (MF-011–MF-014):** stratified train/validation/test splits, a leakage-safe scikit-learn preprocessing pipeline, logistic regression and random forest with configurable seed and hyperparameters, held-out metrics, and reloadable model bundles with dataset SHA256 and a dependency snapshot.
@@ -17,7 +17,10 @@ The product specification is drafted in [`docs/product-specification.md`](docs/p
 - **Serving and control plane (MF-031–MF-036):** a FastAPI inference service (`/predict`, `/health`, `/ready`, `/metadata`) that loads any compatible registered version, a reusable inference image, a control REST API under `/api/v1` with tracked asynchronous operations, and `mlops deploy`, `deployments status/stop`, and `predict` backed by a Docker deployment adapter, verified end to end.
 - **Dashboard (MF-037–MF-040):** a Next.js app in [`web/`](web/README.md) for projects (create, train), experiments (run comparison charts, lineage), and the model registry (versions, register, quality-gated promotion), all through the control API.
 
-Deployment history UI, authentication, and the Kubernetes and cloud releases are planned next (MF-041 onward). The backlog contains 80 user stories, MF-001 through MF-080, tracked as GitHub issues. A feature is considered implemented only after it works and has been verified; roadmap entries are not claims of existing functionality.
+- **Operations and delivery (MF-041–MF-047):** a deployments page with predictions and status history; API tokens with viewer, operator, and admin roles, an audit log, and an optional read-only public mode; backend, frontend, image (Trivy-scanned, published to GHCR by digest), and staging smoke-test workflows ([`docs/ci-cd.md`](docs/ci-cd.md)); and digest-pinned releases that need an admin's approval.
+- **Local Kubernetes (MF-048–MF-050):** a kind cluster, a two-replica inference Deployment and Service, and startup, readiness, and liveness probes verified under controlled failures ([`docs/kubernetes.md`](docs/kubernetes.md)).
+
+The Kubernetes deployment adapter, monitoring, canary releases, drift detection, and Azure come next (MF-051 onward). The backlog contains 80 user stories, MF-001 through MF-080, tracked as GitHub issues. A feature is considered implemented only after it works and has been verified; roadmap entries are not claims of existing functionality.
 
 ## Development plan
 
@@ -83,7 +86,7 @@ mlops predict DEPLOYMENT_ID --input-file rows.json
 mlops deployments stop DEPLOYMENT_ID
 ```
 
-`mlops serve NAME --alias champion` runs the inference API without Docker, and `mlops api` starts the control API (OpenAPI docs at http://127.0.0.1:8000/docs) used by the dashboard in [`web/`](web/README.md).
+`mlops serve NAME --alias champion` runs the inference API without Docker, and `mlops api` starts the control API. The API needs a token: create one with `mlops auth create-token NAME --role operator` and paste it into the dashboard's sign-in. The control API (OpenAPI docs at http://127.0.0.1:8000/docs) used by the dashboard in [`web/`](web/README.md).
 
 ### Train, register, and promote
 
