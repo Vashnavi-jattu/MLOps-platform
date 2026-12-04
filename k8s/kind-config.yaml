@@ -1,0 +1,16 @@
+# Local Kubernetes cluster for MLOPs (MF-048). Create it with `make kind-up`.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: mlops
+nodes:
+  - role: control-plane
+    # NodePorts published on localhost only:
+    #   30080 -> sample app (http://localhost:8090)
+    #   30081 -> inference service (http://localhost:8091)
+    extraPortMappings:
+      - containerPort: 30080
+        hostPort: 8090
+        listenAddress: "127.0.0.1"
+      - containerPort: 30081
+        hostPort: 8091
+        listenAddress: "127.0.0.1"
