@@ -139,6 +139,27 @@ export interface PredictionResponse {
   request_id: string;
 }
 
+export interface Release {
+  id: string;
+  model_name: string;
+  model_version: string;
+  model_run_id: string;
+  environment: "staging" | "production";
+  image: string;
+  image_digest: string;
+  image_ref: string;
+  state: "pending_approval" | "approved" | "rejected" | "deployed" | "failed";
+  requested_by: string;
+  requested_at: string;
+  notes: string;
+  decided_by: string | null;
+  decided_at: string | null;
+  decision: string | null;
+  decision_reason: string | null;
+  deployment_id: string | null;
+  history: { state: string; actor: string; message: string; at: string }[];
+}
+
 export interface Health {
   status: string;
   service_version: string;
@@ -232,6 +253,22 @@ export const api = {
     request<PredictionResponse>(`/deployments/${enc(id)}/predictions`, {
       method: "POST",
       body: JSON.stringify({ instances }),
+    }),
+  releases: () => request<Release[]>("/releases"),
+  requestRelease: (body: {
+    model_name: string;
+    model_version: string;
+    environment: Release["environment"];
+    notes: string;
+  }) => request<Release>("/releases", { method: "POST", body: JSON.stringify(body) }),
+  decideRelease: (id: string, approve: boolean, reason: string) =>
+    request<Release>(`/releases/${enc(id)}/${approve ? "approve" : "reject"}`, {
+      method: "POST",
+      body: JSON.stringify({ reason }),
+    }),
+  deployRelease: (id: string) =>
+    request<Accepted & { release: Release }>(`/releases/${enc(id)}/deploy`, {
+      method: "POST",
     }),
   promote: (name: string, version: string, projectId: string) =>
     request<unknown>(
