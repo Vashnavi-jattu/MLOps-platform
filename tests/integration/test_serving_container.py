@@ -55,7 +55,8 @@ def start(env: dict[str, str], port: int) -> str:
     args += ["-p", f"127.0.0.1:{port}:8080"]
     for key, value in {"MLOPS_TRACKING_URI": "http://mlflow:5000", **env}.items():
         args += ["-e", f"{key}={value}"]
-    subprocess.run([*args, IMAGE], check=True, capture_output=True)
+    completed = subprocess.run([*args, IMAGE], capture_output=True, text=True)
+    assert completed.returncode == 0, completed.stderr
     return name
 
 

@@ -152,8 +152,13 @@ class DockerBackend:
             raise DeploymentError("Docker is not available.") from exc
         if completed.returncode != 0:
             # Docker's own message names images/containers, not secrets.
-            message = completed.stderr.strip().splitlines()[-1:] or ["unknown error"]
-            raise DeploymentError(f"Docker {args[0]} failed: {message[0][:300]}")
+            lines = [
+                line
+                for line in completed.stderr.strip().splitlines()
+                if line and "--help' for more information" not in line
+            ]
+            message = " ".join(lines)[-300:] or "unknown error"
+            raise DeploymentError(f"Docker {args[0]} failed: {message}")
         return completed.stdout
 
 
