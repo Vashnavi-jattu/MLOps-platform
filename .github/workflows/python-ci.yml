@@ -53,6 +53,10 @@ jobs:
     needs: quality
     env:
       MLFLOW_DISABLE_AGENT_HINT: "1"
+    defaults:
+      run:
+        # pipefail keeps a failing test step failed when its output is piped.
+        shell: bash -eo pipefail {0}
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
@@ -77,13 +81,24 @@ jobs:
         run: make services-check
 
       - name: Containerized training (MF-029)
-        run: make docker-train-test
+        run: make docker-train-test 2>&1 | tee -a integration.log
 
       - name: Inference image (MF-034)
-        run: make serving-test
+        run: make serving-test 2>&1 | tee -a integration.log
 
       - name: End-to-end workflow (MF-036)
-        run: make e2e-test
+        run: make e2e-test 2>&1 | tee -a integration.log
+
+      # Logs need a signed-in viewer; the job summary is visible to everyone.
+      - name: Test output in the job summary
+        if: failure()
+        run: |
+          {
+            echo "### Integration test output (last 150 lines)"
+            echo '```'
+            tail -n 150 integration.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Show service logs on failure
         if: failure()
