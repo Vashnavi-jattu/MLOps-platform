@@ -19,7 +19,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, FastAPI, Query, Request
@@ -64,6 +64,7 @@ from mlops_platform.registry import (
     list_registered_models,
     register_run,
 )
+from mlops_platform.releases import ReleaseService
 from mlops_platform.store import ConflictError, PlatformStore, default_store_path
 
 logger = logging.getLogger(__name__)
@@ -130,6 +131,17 @@ class CreateDeploymentRequest(_Strict):
     model_name: str = Field(min_length=1)
     model_version: str = Field(min_length=1)
     port: int | None = Field(default=None, ge=1024, le=65535)
+
+
+class CreateReleaseRequest(_Strict):
+    model_name: str = Field(min_length=1)
+    model_version: str = Field(min_length=1)
+    environment: Literal["staging", "production"] = "production"
+    notes: str = Field(default="", max_length=2000)
+
+
+class DecisionRequest(_Strict):
+    reason: str = Field(min_length=1, max_length=2000)
 
 
 class PredictionRequest(_Strict):
@@ -237,6 +249,12 @@ def create_api(
     app.state.store = store
     app.state.executor = pool
     app.state.deployments = deployments
+    releases = ReleaseService(
+        store,
+        deployments,
+        settings.tracking_uri,
+        os.environ.get("MLOPS_SERVING_IMAGE", "mlops-serving:0.1.0"),
+    )
 
     @app.exception_handler(MLOPsError)
     async def mlops_error(_: Request, exc: MLOPsError) -> JSONResponse:
@@ -478,6 +496,58 @@ def create_api(
     def predictions(deployment_id: str, body: PredictionRequest) -> Any:
         status, payload = deployments.predict(deployment_id, body.model_dump())
         return JSONResponse(status_code=status, content=payload)
+
+    # -------------------------------------------------------- releases
+
+    @router.get("/releases", tags=["releases"])
+    def list_releases() -> list[dict[str, Any]]:
+        return [asdict(r) for r in releases.list()]
+
+    @router.get("/releases/{release_id}", tags=["releases"])
+    def get_release(release_id: str) -> dict[str, Any]:
+        return asdict(releases.get(release_id))
+
+    @router.post("/releases", status_code=201, tags=["releases"])
+    def request_release(body: CreateReleaseRequest, request: Request) -> dict[str, Any]:
+        release = releases.request(
+            request.state.actor,
+            body.model_name,
+            body.model_version,
+            body.environment,
+            body.notes,
+        )
+        return asdict(release)
+
+    @router.post("/releases/{release_id}/approve", tags=["releases"])
+    def approve_release(
+        release_id: str, body: DecisionRequest, request: Request
+    ) -> dict[str, Any]:
+        return asdict(
+            releases.decide(request.state.actor, release_id, True, body.reason)
+        )
+
+    @router.post("/releases/{release_id}/reject", tags=["releases"])
+    def reject_release(
+        release_id: str, body: DecisionRequest, request: Request
+    ) -> dict[str, Any]:
+        return asdict(
+            releases.decide(request.state.actor, release_id, False, body.reason)
+        )
+
+    @router.post("/releases/{release_id}/deploy", status_code=202, tags=["releases"])
+    def deploy_release(release_id: str, request: Request) -> Any:
+        principal = request.state.actor
+        release = releases.get(release_id)
+        if release.state != "approved":
+            raise LifecycleError(
+                f"Release '{release_id}' is {release.state}; only approved "
+                "releases can be deployed."
+            )
+
+        def work() -> Any:
+            return asdict(releases.deploy(principal, release_id))
+
+        return submit("release", None, work, release=asdict(release))
 
     # ------------------------------------------------------ operations
 

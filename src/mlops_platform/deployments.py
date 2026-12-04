@@ -32,6 +32,16 @@ class DeploymentSpec:
     model_name: str
     model_version: str
     port: int
+    # An immutable image reference; None uses the backend's default image.
+    image: str | None = None
+
+
+@dataclass(frozen=True)
+class ResolvedImage:
+    """An image's content digest and a reference that always runs it."""
+
+    digest: str
+    reference: str
 
 
 @dataclass(frozen=True)
@@ -46,6 +56,8 @@ class DeploymentBackend(Protocol):
     def is_running(self, container_name: str) -> bool: ...
 
     def stop(self, container_name: str) -> None: ...
+
+    def resolve_image(self, image: str | None) -> ResolvedImage: ...
 
 
 @dataclass(frozen=True)
@@ -93,7 +105,7 @@ class DockerBackend:
             f"MLOPS_MODEL_NAME={spec.model_name}",
             "--env",
             f"MLOPS_MODEL_VERSION={spec.model_version}",
-            self.settings.image,
+            spec.image or self.settings.image,
         )
         return StartedDeployment(name, f"http://127.0.0.1:{spec.port}")
 
@@ -111,6 +123,20 @@ class DockerBackend:
             self._docker("rm", "--force", container_name)
         except DeploymentError:
             pass  # Already gone.
+
+    def resolve_image(self, image: str | None) -> ResolvedImage:
+        """Find the image's digest: its registry digest when it was pulled or
+        pushed, otherwise the local image ID."""
+        name = image or self.settings.image
+        output = self._docker(
+            "image", "inspect", "--format", "{{json .RepoDigests}}|{{.Id}}", name
+        ).strip()
+        repo_digests_json, _, image_id = output.rpartition("|")
+        repo_digests: list[str] = json.loads(repo_digests_json or "[]") or []
+        if repo_digests:
+            reference = repo_digests[0]
+            return ResolvedImage(reference.split("@", 1)[1], reference)
+        return ResolvedImage(image_id, image_id)
 
     @staticmethod
     def _docker(*args: str) -> str:
@@ -143,7 +169,11 @@ class DeploymentService:
         self.tracking_uri = tracking_uri
 
     def deploy(
-        self, model_name: str, model_version: str, port: int | None = None
+        self,
+        model_name: str,
+        model_version: str,
+        port: int | None = None,
+        image: str | None = None,
     ) -> DeploymentRecord:
         """Start serving a registered version; returns the 'starting' record."""
         details = get_model_version(self.tracking_uri, model_name, model_version)
@@ -155,7 +185,9 @@ class DeploymentService:
         chosen_port = port or _free_port()
         try:
             started = self.backend.start(
-                DeploymentSpec(record.id, model_name, str(model_version), chosen_port)
+                DeploymentSpec(
+                    record.id, model_name, str(model_version), chosen_port, image
+                )
             )
         except MLOPsError as exc:
             self.store.update_deployment(record.id, status="failed", error=str(exc))

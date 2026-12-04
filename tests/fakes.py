@@ -2,7 +2,11 @@
 
 from fastapi.testclient import TestClient
 
-from mlops_platform.deployments import DeploymentSpec, StartedDeployment
+from mlops_platform.deployments import (
+    DeploymentSpec,
+    ResolvedImage,
+    StartedDeployment,
+)
 from mlops_platform.serving.app import create_app
 from mlops_platform.serving.model_loader import ModelReference, load_registered_model
 
@@ -20,6 +24,7 @@ class InProcessBackend:
         self.clients: dict[str, TestClient] = {}
 
     def start(self, spec: DeploymentSpec) -> StartedDeployment:
+        self.started_images = [*getattr(self, "started_images", []), spec.image]
         ref = ModelReference(spec.model_name, version=spec.model_version)
         app = create_app(lambda: load_registered_model(self.tracking_uri, ref))
         client = TestClient(app)
@@ -27,6 +32,11 @@ class InProcessBackend:
         endpoint = f"http://fake-{spec.deployment_id}"
         self.clients[endpoint] = client
         return StartedDeployment(f"fake-{spec.deployment_id}", endpoint)
+
+    def resolve_image(self, image):
+        name = image or "mlops-serving:0.1.0"
+        digest = "sha256:" + "ab" * 32
+        return ResolvedImage(digest, f"{name.split(':')[0]}@{digest}")
 
     def is_running(self, container_name):
         return any(container_name in url for url in self.clients)
