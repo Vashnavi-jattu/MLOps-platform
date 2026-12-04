@@ -1,0 +1,147 @@
+name: Images
+
+# MF-045: build the training and inference images, scan them with Trivy, and
+# publish immutable tags to GitHub Container Registry.
+#
+# - Pull requests build and scan only.
+# - Pushes to main publish ghcr.io/<owner>/<image>:sha-<commit> and :main.
+# - Version tags (v1.2.3) also publish :1.2.3.
+# Every published image is addressable by digest; the digests are written to
+# the job summary and the image-digests artifact used by the staging workflow.
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths-ignore: ["web/**", "**.md"]
+  pull_request:
+    paths-ignore: ["web/**", "**.md"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    name: ${{ matrix.image }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: mlops-serving
+            dockerfile: docker/serving/Dockerfile
+          - image: mlops-trainer
+            dockerfile: docker/training/Dockerfile
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Image name
+        id: name
+        # Registry paths must be lowercase.
+        run: echo "ref=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${{ matrix.image }}" >> "$GITHUB_OUTPUT"
+
+      - name: Tags and labels
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ steps.name.outputs.ref }}
+          tags: |
+            type=sha,format=short,prefix=sha-
+            type=ref,event=branch
+            type=semver,pattern={{version}}
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Build for scanning
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          load: true
+          tags: ${{ steps.name.outputs.ref }}:scan
+          build-args: |
+            GIT_SHA=${{ github.sha }}
+            GIT_DIRTY=false
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}
+
+      - name: Scan for vulnerabilities
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ${{ steps.name.outputs.ref }}:scan
+          format: table
+          # Fail on critical vulnerabilities that have a fix available.
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+      - name: Full vulnerability report
+        if: always()
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ${{ steps.name.outputs.ref }}:scan
+          format: json
+          output: trivy-${{ matrix.image }}.json
+          severity: CRITICAL,HIGH,MEDIUM
+          exit-code: "0"
+          skip-setup-trivy: true
+
+      - name: Upload vulnerability report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: trivy-${{ matrix.image }}
+          path: trivy-${{ matrix.image }}.json
+
+      - name: Log in to GitHub Container Registry
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish
+        id: push
+        if: github.event_name != 'pull_request'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            GIT_SHA=${{ github.sha }}
+            GIT_DIRTY=false
+          cache-from: type=gha,scope=${{ matrix.image }}
+
+      - name: Record the digest
+        if: github.event_name != 'pull_request'
+        run: |
+          ref="${{ steps.name.outputs.ref }}@${{ steps.push.outputs.digest }}"
+          echo "${{ matrix.image }}=$ref" > digest-${{ matrix.image }}.txt
+          {
+            echo "### ${{ matrix.image }}"
+            echo ""
+            echo "Digest reference: \`$ref\`"
+            echo ""
+            echo "Tags:"
+            echo '```'
+            echo "${{ steps.meta.outputs.tags }}"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the digest
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v7
+        with:
+          name: digest-${{ matrix.image }}
+          path: digest-${{ matrix.image }}.txt
