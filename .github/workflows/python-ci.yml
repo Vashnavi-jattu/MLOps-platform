@@ -99,6 +99,10 @@ jobs:
             tail -n 150 integration.log
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+          # Annotations are public too: surface the failing assertions there.
+          grep -E "^(E |FAILED|ERROR)" integration.log | head -n 20 | while IFS= read -r line; do
+            echo "::error title=Integration test::${line}"
+          done
 
       - name: Show service logs on failure
         if: failure()
