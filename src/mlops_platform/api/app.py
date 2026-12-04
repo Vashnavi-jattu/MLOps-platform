@@ -367,6 +367,14 @@ def create_api(
     def deployment(deployment_id: str) -> dict[str, Any]:
         return asdict(deployments.refresh(deployment_id))
 
+    @router.get("/deployments/{deployment_id}/events", tags=["deployments"])
+    def deployment_events(deployment_id: str) -> list[dict[str, Any]]:
+        return store.deployment_events(deployment_id)
+
+    @router.get("/deployments/{deployment_id}/metadata", tags=["deployments"])
+    def deployment_metadata(deployment_id: str) -> Any:
+        return deployments.metadata(deployment_id)
+
     @router.delete("/deployments/{deployment_id}", tags=["deployments"])
     def stop_deployment(deployment_id: str) -> dict[str, Any]:
         return asdict(deployments.stop(deployment_id))

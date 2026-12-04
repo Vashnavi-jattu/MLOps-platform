@@ -238,6 +238,9 @@ def test_deploy_predict_and_stop(trained):
     )
     assert empty.status_code == 422
 
+    metadata = client.get(f"/api/v1/deployments/{deployment_id}/metadata").json()
+    assert metadata["model_version"] == "1" and len(metadata["inputs"]) == 13
+
     stopped = client.delete(f"/api/v1/deployments/{deployment_id}").json()
     assert stopped["status"] == "stopped"
     after = client.post(
@@ -245,6 +248,16 @@ def test_deploy_predict_and_stop(trained):
         json={"instances": [sample_instance()]},
     )
     assert after.status_code == 409
+    events = client.get(f"/api/v1/deployments/{deployment_id}/events").json()
+    assert [e["status"] for e in events] == [
+        "pending",
+        "starting",
+        "healthy",
+        "stopped",
+    ]
+    assert (
+        client.get(f"/api/v1/deployments/{deployment_id}/metadata").status_code == 409
+    )
 
 
 def test_deploying_unknown_version_is_404(api):

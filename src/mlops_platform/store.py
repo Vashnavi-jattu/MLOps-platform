@@ -38,6 +38,13 @@ CREATE TABLE IF NOT EXISTS operations (
     result TEXT,
     error TEXT
 );
+CREATE TABLE IF NOT EXISTS deployment_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    deployment_id TEXT NOT NULL,
+    status TEXT NOT NULL,
+    message TEXT,
+    at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS deployments (
     id TEXT PRIMARY KEY,
     model_name TEXT NOT NULL,
@@ -230,6 +237,11 @@ class PlatformStore:
                 "created_at, updated_at) VALUES (?, ?, ?, 'pending', ?, ?)",
                 (deployment_id, model_name, model_version, now, now),
             )
+            db.execute(
+                "INSERT INTO deployment_events (deployment_id, status, message, at) "
+                "VALUES (?, 'pending', ?, ?)",
+                (deployment_id, f"Requested {model_name} v{model_version}.", now),
+            )
         return self.get_deployment(deployment_id)
 
     def update_deployment(self, deployment_id: str, **fields: Any) -> DeploymentRecord:
@@ -240,12 +252,35 @@ class PlatformStore:
         if "status" in fields and fields["status"] not in DEPLOYMENT_STATES:
             raise ValueError(f"Unknown deployment status: {fields['status']}")
         assignments = ", ".join(f"{name} = ?" for name in fields)
+        now = utc_now()
         with self._tx() as db:
+            previous = db.execute(
+                "SELECT status FROM deployments WHERE id = ?", (deployment_id,)
+            ).fetchone()
             db.execute(
                 f"UPDATE deployments SET {assignments}, updated_at = ? WHERE id = ?",
-                (*fields.values(), utc_now(), deployment_id),
+                (*fields.values(), now, deployment_id),
             )
+            # Record every status change so the release history is complete.
+            new_status = fields.get("status")
+            if previous and new_status and new_status != previous["status"]:
+                db.execute(
+                    "INSERT INTO deployment_events (deployment_id, status, message, at) "
+                    "VALUES (?, ?, ?, ?)",
+                    (deployment_id, new_status, fields.get("error"), now),
+                )
         return self.get_deployment(deployment_id)
+
+    def deployment_events(self, deployment_id: str) -> list[dict[str, Any]]:
+        """Status changes for one deployment, oldest first."""
+        self.get_deployment(deployment_id)
+        with self._tx() as db:
+            rows = db.execute(
+                "SELECT status, message, at FROM deployment_events "
+                "WHERE deployment_id = ? ORDER BY id",
+                (deployment_id,),
+            ).fetchall()
+        return [dict(row) for row in rows]
 
     def get_deployment(self, deployment_id: str) -> DeploymentRecord:
         with self._tx() as db:

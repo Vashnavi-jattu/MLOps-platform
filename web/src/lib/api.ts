@@ -101,6 +101,42 @@ export interface Accepted {
   status_url: string;
 }
 
+export interface Deployment {
+  id: string;
+  model_name: string;
+  model_version: string;
+  status: "pending" | "starting" | "healthy" | "failed" | "stopped";
+  endpoint: string | null;
+  container_name: string | null;
+  port: number | null;
+  error: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DeploymentEvent {
+  status: string;
+  message: string | null;
+  at: string;
+}
+
+export interface ServingMetadata {
+  model_name: string;
+  model_version: string;
+  run_id: string;
+  model_uri: string;
+  loaded_at: string;
+  inputs: { name: string; type: string }[];
+}
+
+export interface PredictionResponse {
+  predictions: { label: number | string | boolean; probability: number | null }[];
+  model_name: string;
+  model_version: string;
+  run_id: string;
+  request_id: string;
+}
+
 export interface Health {
   status: string;
   service_version: string;
@@ -170,6 +206,24 @@ export const api = {
         ...(opts.name ? { name: opts.name } : {}),
         ...(opts.projectId ? { project_id: opts.projectId } : {}),
       }),
+    }),
+  deployments: () => request<Deployment[]>("/deployments"),
+  deployment: (id: string) => request<Deployment>(`/deployments/${enc(id)}`),
+  deploymentEvents: (id: string) =>
+    request<DeploymentEvent[]>(`/deployments/${enc(id)}/events`),
+  deploymentMetadata: (id: string) =>
+    request<ServingMetadata>(`/deployments/${enc(id)}/metadata`),
+  deploy: (modelName: string, modelVersion: string) =>
+    request<Accepted & { deployment: Deployment }>("/deployments", {
+      method: "POST",
+      body: JSON.stringify({ model_name: modelName, model_version: modelVersion }),
+    }),
+  stopDeployment: (id: string) =>
+    request<Deployment>(`/deployments/${enc(id)}`, { method: "DELETE" }),
+  predict: (id: string, instances: Record<string, unknown>[]) =>
+    request<PredictionResponse>(`/deployments/${enc(id)}/predictions`, {
+      method: "POST",
+      body: JSON.stringify({ instances }),
     }),
   promote: (name: string, version: string, projectId: string) =>
     request<unknown>(

@@ -213,6 +213,21 @@ class DeploymentService:
             self.backend.stop(record.container_name)
         return self.store.update_deployment(deployment_id, status="stopped")
 
+    def metadata(self, deployment_id: str) -> Any:
+        """The serving process's /metadata (model version, run ID, inputs)."""
+        record = self.refresh(deployment_id)
+        if record.status != "healthy" or not record.endpoint:
+            raise LifecycleError(
+                f"Deployment '{deployment_id}' is {record.status}; metadata is "
+                "available once it is healthy."
+            )
+        result = _get_json(f"{record.endpoint}/metadata")
+        if result is None or result[0] != 200:
+            raise ServiceUnavailableError(
+                f"Deployment '{deployment_id}' did not return its metadata."
+            )
+        return result[1]
+
     def predict(self, deployment_id: str, payload: dict[str, Any]) -> tuple[int, Any]:
         """Forward a prediction request; returns (HTTP status, JSON body)."""
         record = self.refresh(deployment_id)
