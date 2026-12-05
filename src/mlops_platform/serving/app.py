@@ -21,12 +21,15 @@ from typing import Any
 from uuid import uuid4
 
 from fastapi import FastAPI, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, create_model
 
 from mlops_platform import __version__
 from mlops_platform.errors import MLOPsError
+from mlops_platform.serving.metrics import ServiceMetrics
+from mlops_platform.serving.metrics import install as install_metrics
 from mlops_platform.serving.model_loader import (
     LoadedModel,
     ModelReference,
@@ -84,6 +87,7 @@ class ServiceState:
 def create_app(loader: Callable[[], LoadedModel] | None = None) -> FastAPI:
     """Build the app. ``loader`` defaults to reading ServingSettings from env."""
     state = ServiceState()
+    metrics = ServiceMetrics()
 
     def default_loader() -> LoadedModel:
         settings = ServingSettings.from_env()
@@ -94,6 +98,7 @@ def create_app(loader: Callable[[], LoadedModel] | None = None) -> FastAPI:
         try:
             state.model = (loader or default_loader)()
             state.request_model = _request_model(state.model)
+            metrics.model_loaded(state.model.name, state.model.version)
             logger.info("Model loaded")
         except MLOPsError as exc:
             # Stay up so /health and /ready can report the problem.
@@ -110,6 +115,8 @@ def create_app(loader: Callable[[], LoadedModel] | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     app.state.service = state
+    app.state.metrics = metrics
+    install_metrics(app, metrics)
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(
@@ -179,8 +186,12 @@ def create_app(loader: Callable[[], LoadedModel] | None = None) -> FastAPI:
             for instance in parsed.instances  # type: ignore[attr-defined]
         ]
         request_id = uuid4().hex
+        # Run the CPU-bound model off the event loop so health checks and
+        # other requests are not blocked while it works.
+        predicted = await run_in_threadpool(model.predict, records)
+        metrics.predictions.labels(model_version=model.version).inc(len(records))
         return PredictResponse(
-            predictions=[Prediction(**p) for p in model.predict(records)],
+            predictions=[Prediction(**p) for p in predicted],
             model_name=model.name,
             model_version=model.version,
             run_id=model.run_id,

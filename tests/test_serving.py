@@ -157,3 +157,48 @@ def test_loading_unknown_alias_raises_model_load_error(registered_models):
     uri, _ = registered_models
     with pytest.raises(ModelLoadError):
         load_registered_model(uri, ModelReference("test-churn", alias="missing"))
+
+
+# ------------------------------------------------------------- metrics (MF-054)
+
+
+def test_metrics_count_requests_latency_errors_and_version(client):
+    client.post("/predict", json={"instances": [sample_instance()] * 3})
+    client.post("/predict", json={"instances": []})
+    client.get("/ready")
+    client.get("/no-such-page")
+
+    text = client.get("/metrics").text
+
+    assert (
+        'mlops_inference_requests_total{endpoint="/predict",method="POST",status="200"} 1.0'
+        in text
+    )
+    assert 'mlops_inference_errors_total{endpoint="/predict",status="422"} 1.0' in text
+    assert (
+        'mlops_inference_requests_total{endpoint="other",method="GET",status="404"} 1.0'
+        in text
+    )
+    assert 'mlops_inference_predictions_total{model_version="1"} 3.0' in text
+    assert (
+        'mlops_inference_model_info{model_name="test-churn",model_version="1"} 1.0'
+        in text
+    )
+    assert "mlops_inference_model_ready 1.0" in text
+    assert (
+        'mlops_inference_request_duration_seconds_bucket{endpoint="/predict",le="10.0"} 2.0'
+        in text
+    )
+
+
+def test_metrics_labels_stay_bounded(client):
+    for i in range(20):
+        client.get(f"/random/{i}")
+    text = client.get("/metrics").text
+    assert "/random" not in text
+
+
+def test_model_not_ready_metric(registered_models):
+    uri, _ = registered_models
+    with client_for(uri, version="99") as client:
+        assert "mlops_inference_model_ready 0.0" in client.get("/metrics").text
