@@ -12,8 +12,10 @@ Configuration comes from environment variables (see ``ServingSettings``), so
 the same image can serve any compatible registered model.
 """
 
+import asyncio
 import logging
 import os
+import random
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -60,6 +62,32 @@ class ServingSettings:
         )
 
 
+@dataclass(frozen=True)
+class FaultInjection:
+    """Test-only faults for exercising alerts (MF-059); off unless set.
+
+    MLOPS_FAULT_DELAY_SECONDS adds latency to every /predict call, and
+    MLOPS_FAULT_ERROR_RATE (0 to 1) makes that share of /predict calls fail
+    with HTTP 500. Never set these on a real deployment.
+    """
+
+    delay_seconds: float = 0.0
+    error_rate: float = 0.0
+
+    @classmethod
+    def from_env(cls) -> "FaultInjection":
+        try:
+            delay = float(os.environ.get("MLOPS_FAULT_DELAY_SECONDS", "0") or 0)
+            rate = float(os.environ.get("MLOPS_FAULT_ERROR_RATE", "0") or 0)
+        except ValueError:
+            return cls()
+        return cls(max(0.0, min(delay, 30.0)), max(0.0, min(rate, 1.0)))
+
+    @property
+    def active(self) -> bool:
+        return self.delay_seconds > 0 or self.error_rate > 0
+
+
 class Prediction(BaseModel):
     label: int | str | bool
     probability: float | None = Field(
@@ -88,6 +116,9 @@ def create_app(loader: Callable[[], LoadedModel] | None = None) -> FastAPI:
     """Build the app. ``loader`` defaults to reading ServingSettings from env."""
     state = ServiceState()
     metrics = ServiceMetrics()
+    faults = FaultInjection.from_env()
+    if faults.active:
+        logger.warning("Fault injection is enabled; use only for alert tests")
 
     def default_loader() -> LoadedModel:
         settings = ServingSettings.from_env()
@@ -173,6 +204,10 @@ def create_app(loader: Callable[[], LoadedModel] | None = None) -> FastAPI:
         model = state.model
         if model is None or state.request_model is None:
             return _error(503, "not_ready", state.load_error or "No model loaded.")
+        if faults.delay_seconds:
+            await asyncio.sleep(faults.delay_seconds)
+        if faults.error_rate and random.random() < faults.error_rate:  # noqa: S311
+            return _error(500, "injected_fault", "Injected test failure.")
         try:
             body = await request.json()
         except ValueError:

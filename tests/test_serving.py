@@ -202,3 +202,24 @@ def test_model_not_ready_metric(registered_models):
     uri, _ = registered_models
     with client_for(uri, version="99") as client:
         assert "mlops_inference_model_ready 0.0" in client.get("/metrics").text
+
+
+def test_fault_injection_is_off_by_default_and_bounded(monkeypatch):
+    from mlops_platform.serving.app import FaultInjection
+
+    assert not FaultInjection.from_env().active
+    monkeypatch.setenv("MLOPS_FAULT_ERROR_RATE", "5")
+    monkeypatch.setenv("MLOPS_FAULT_DELAY_SECONDS", "-1")
+    faults = FaultInjection.from_env()
+    assert (faults.error_rate, faults.delay_seconds) == (1.0, 0.0)
+
+
+def test_injected_errors_are_counted_as_5xx(registered_models, monkeypatch):
+    monkeypatch.setenv("MLOPS_FAULT_ERROR_RATE", "1")
+    uri, _ = registered_models
+    with client_for(uri, version="1") as client:
+        response = client.post("/predict", json={"instances": [sample_instance()]})
+        text = client.get("/metrics").text
+    assert response.status_code == 500
+    assert response.json()["error"]["code"] == "injected_fault"
+    assert 'mlops_inference_errors_total{endpoint="/predict",status="500"} 1.0' in text

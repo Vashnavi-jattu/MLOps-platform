@@ -27,7 +27,7 @@ Recorded 2026-12-05 06:31 UTC on the local kind cluster with `python scripts/aut
   at 200-360% of the request for the whole 80 rps hold, so the HPA wanted more
   replicas than its maximum. P95 latency was usually 24-120 ms but spiked to
   between 200 and 730 ms in several 10-second windows, above the 500 ms
-  target in four of them. k6 counted 0.04% failed requests (client-side
+  target in three of them. k6 counted 0.04% failed requests (client-side
   timeouts or connection errors; the service itself returned no errors).
 - **Scale-down worked as configured.** About 50 s after traffic fell to
   5 rps, the HPA removed one replica every 30 s and was back at 2 replicas at
