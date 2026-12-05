@@ -1,7 +1,7 @@
 # Use the Python interpreter from the active virtual environment.
 PYTHON ?= python
 
-.PHONY: install data services-up services-down services-logs services-check services-verify docker-train-lock docker-train-build docker-train docker-train-test serving-build serving-test e2e-test kind-up kind-down kind-sample k8s-deploy k8s-test k8s-probe-test k8s-config-test lint format-check typecheck test check
+.PHONY: install data services-up services-down services-logs services-check services-verify docker-train-lock docker-train-build docker-train docker-train-test serving-build serving-test e2e-test kind-up kind-down kind-sample k8s-deploy k8s-test k8s-probe-test k8s-config-test k8s-recovery-test lint format-check typecheck test check
 
 install:
 	$(PYTHON) -m pip install -e ".[dev]"
@@ -98,6 +98,10 @@ k8s-test:
 # Resources, config, secrets, and least-privilege access (MF-051).
 k8s-config-test:
 	$(PYTHON) scripts/k8s_config_check.py --context kind-$(KIND_CLUSTER)
+
+# Pod recovery and failed rollout detection with rollback (MF-053).
+k8s-recovery-test:
+	MLFLOW_DISABLE_AGENT_HINT=1 $(PYTHON) scripts/k8s_recovery_check.py $(MODEL) $(VERSION) --context kind-$(KIND_CLUSTER)
 
 # Controlled probe failures (MF-050); restores the deployment afterwards.
 k8s-probe-test:

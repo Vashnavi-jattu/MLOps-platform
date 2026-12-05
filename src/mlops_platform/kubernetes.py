@@ -181,6 +181,10 @@ class KubernetesBackend:
             return RolloutStatus("complete", f"Rolled out: {counts}.")
         return RolloutStatus("progressing", f"Rolling out: {counts}.")
 
+    def rollback(self, container_name: str) -> None:
+        """Return to the previous ReplicaSet after a failed rollout."""
+        self._kubectl("rollout", "undo", f"deployment/{container_name}")
+
     # ------------------------------------------------------------ helpers
 
     def _prepare_image(self, image: str | None) -> tuple[str, str, str | None]:
