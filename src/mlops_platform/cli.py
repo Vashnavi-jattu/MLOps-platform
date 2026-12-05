@@ -629,11 +629,11 @@ deployments_app = typer.Typer(
 app.add_typer(deployments_app, name="deployments")
 
 
-def _deployment_service(tracking_uri: str = "") -> Any:
-    from mlops_platform.deployments import DeploymentService, DockerBackend
+def _deployment_service(tracking_uri: str = "", backend: str | None = None) -> Any:
+    from mlops_platform.deployments import DeploymentService, backend_from_env
     from mlops_platform.store import PlatformStore
 
-    return DeploymentService(PlatformStore(), DockerBackend(), tracking_uri)
+    return DeploymentService(PlatformStore(), backend_from_env(backend), tracking_uri)
 
 
 def _render_deployment(record: Any) -> None:
@@ -670,15 +670,23 @@ def deploy(
     timeout: Annotated[
         float, typer.Option(min=1, help="Seconds to wait for health.")
     ] = 120,
+    backend: Annotated[
+        str | None,
+        typer.Option(
+            envvar="MLOPS_DEPLOY_BACKEND",
+            help="Runtime: docker (default) or kubernetes.",
+            show_default=False,
+        ),
+    ] = None,
     tracking_uri: TrackingOption = None,
     output: OutputOption = OutputFormat.text,
 ) -> None:
-    """Start an inference container for a registered model version."""
+    """Start an inference service (Docker container or Kubernetes Deployment)."""
     from mlops_platform.errors import ServiceUnavailableError
 
     with _cli_operation():
         config = _load(config_path, tracking_uri)
-        service = _deployment_service(config.tracking.tracking_uri)
+        service = _deployment_service(config.tracking.tracking_uri, backend)
         record = service.deploy(name, version, port)
         if wait:
             record = service.wait_until_healthy(record.id, timeout=timeout)

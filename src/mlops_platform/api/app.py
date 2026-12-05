@@ -41,7 +41,7 @@ from mlops_platform.auth import (
 from mlops_platform.deployments import (
     DeploymentBackend,
     DeploymentService,
-    DockerBackend,
+    backend_from_env,
 )
 from mlops_platform.errors import (
     ConfigurationError,
@@ -170,7 +170,7 @@ def create_api(
     store = PlatformStore(settings.store_path)
     pool = executor or ThreadPoolExecutor(max_workers=2, thread_name_prefix="mlops-op")
     deployments = DeploymentService(
-        store, backend or DockerBackend(), settings.tracking_uri
+        store, backend or backend_from_env(), settings.tracking_uri
     )
     uri = settings.tracking_uri
 

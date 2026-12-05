@@ -37,6 +37,14 @@ class DeploymentSpec:
 
 
 @dataclass(frozen=True)
+class RolloutStatus:
+    """A runtime's view of a deployment: progressing, complete, or failed."""
+
+    state: str
+    detail: str
+
+
+@dataclass(frozen=True)
 class ResolvedImage:
     """An image's content digest and a reference that always runs it."""
 
@@ -56,6 +64,9 @@ class DeploymentBackend(Protocol):
     def is_running(self, container_name: str) -> bool: ...
 
     def stop(self, container_name: str) -> None: ...
+
+    # Optional: runtimes that roll out replicas also implement
+    # rollout_status(container_name) -> RolloutStatus.
 
     def resolve_image(self, image: str | None) -> ResolvedImage: ...
 
@@ -80,6 +91,8 @@ class DockerSettings:
 
 class DockerBackend:
     """Run deployments with the Docker CLI."""
+
+    name = "docker"
 
     def __init__(self, settings: DockerSettings | None = None) -> None:
         self.settings = settings or DockerSettings.from_env()
@@ -162,6 +175,22 @@ class DockerBackend:
         return completed.stdout
 
 
+def backend_from_env(name: str | None = None) -> DeploymentBackend:
+    """The runtime chosen by ``name`` or ``MLOPS_DEPLOY_BACKEND``."""
+    choice = (name or os.environ.get("MLOPS_DEPLOY_BACKEND", "docker")).lower()
+    if choice == "docker":
+        return DockerBackend()
+    if choice in ("kubernetes", "k8s"):
+        from mlops_platform.kubernetes import KubernetesBackend
+
+        return KubernetesBackend()
+    raise MLOPsError("The deployment backend must be 'docker' or 'kubernetes'.")
+
+
+def backend_name(backend: object) -> str:
+    return str(getattr(backend, "name", "docker"))
+
+
 class DeploymentService:
     def __init__(
         self,
@@ -172,6 +201,14 @@ class DeploymentService:
         self.store = store
         self.backend = backend
         self.tracking_uri = tracking_uri
+        self._backends: dict[str, DeploymentBackend] = {backend_name(backend): backend}
+
+    def backend_for(self, record: DeploymentRecord) -> DeploymentBackend:
+        """The runtime that owns a deployment, even if the default changed."""
+        name = record.backend or "docker"
+        if name not in self._backends:
+            self._backends[name] = backend_from_env(name)
+        return self._backends[name]
 
     def deploy(
         self,
@@ -186,7 +223,9 @@ class DeploymentService:
             raise LifecycleError(
                 f"{model_name} v{model_version} is {details.status}, not READY."
             )
-        record = self.store.create_deployment(model_name, str(model_version))
+        record = self.store.create_deployment(
+            model_name, str(model_version), backend=backend_name(self.backend)
+        )
         chosen_port = port or _free_port()
         try:
             started = self.backend.start(
@@ -210,11 +249,22 @@ class DeploymentService:
         record = self.store.get_deployment(deployment_id)
         if record.status in ("stopped", "failed") or not record.container_name:
             return record
-        if not self.backend.is_running(record.container_name):
+        backend = self.backend_for(record)
+        if not backend.is_running(record.container_name):
             return self.store.update_deployment(
                 deployment_id, status="failed", error="The container is not running."
             )
+        rollout: RolloutStatus | None = None
+        if hasattr(backend, "rollout_status"):
+            rollout = backend.rollout_status(record.container_name)
+            if rollout.state == "failed":
+                return self.store.update_deployment(
+                    deployment_id, status="failed", error=rollout.detail
+                )
         ready = _get_json(f"{record.endpoint}/ready")
+        if rollout is not None and rollout.state != "complete":
+            # Not healthy until every replica runs the pinned version.
+            return record
         if ready is not None and ready[0] == 200:
             if record.status != "healthy":
                 return self.store.update_deployment(
@@ -247,7 +297,7 @@ class DeploymentService:
     def stop(self, deployment_id: str) -> DeploymentRecord:
         record = self.store.get_deployment(deployment_id)
         if record.container_name:
-            self.backend.stop(record.container_name)
+            self.backend_for(record).stop(record.container_name)
         return self.store.update_deployment(deployment_id, status="stopped")
 
     def metadata(self, deployment_id: str) -> Any:

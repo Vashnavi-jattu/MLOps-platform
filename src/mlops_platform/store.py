@@ -130,6 +130,7 @@ class DeploymentRecord:
     error: str | None
     created_at: str
     updated_at: str
+    backend: str = "docker"
 
 
 class PlatformStore:
@@ -143,6 +144,13 @@ class PlatformStore:
         self._db.row_factory = sqlite3.Row
         with self._tx() as db:
             db.executescript(SCHEMA)
+            # Added in MF-052; older databases gain the column here.
+            columns = {row[1] for row in db.execute("PRAGMA table_info(deployments)")}
+            if "backend" not in columns:
+                db.execute(
+                    "ALTER TABLE deployments ADD COLUMN backend TEXT NOT NULL "
+                    "DEFAULT 'docker'"
+                )
 
     @contextmanager
     def _tx(self) -> Iterator[sqlite3.Connection]:
@@ -245,15 +253,15 @@ class PlatformStore:
     # --------------------------------------------------------- deployments
 
     def create_deployment(
-        self, model_name: str, model_version: str
+        self, model_name: str, model_version: str, backend: str = "docker"
     ) -> DeploymentRecord:
         deployment_id = uuid4().hex[:12]
         now = utc_now()
         with self._tx() as db:
             db.execute(
                 "INSERT INTO deployments (id, model_name, model_version, status, "
-                "created_at, updated_at) VALUES (?, ?, ?, 'pending', ?, ?)",
-                (deployment_id, model_name, model_version, now, now),
+                "created_at, updated_at, backend) VALUES (?, ?, ?, 'pending', ?, ?, ?)",
+                (deployment_id, model_name, model_version, now, now, backend),
             )
             db.execute(
                 "INSERT INTO deployment_events (deployment_id, status, message, at) "
