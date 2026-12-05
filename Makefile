@@ -1,7 +1,7 @@
 # Use the Python interpreter from the active virtual environment.
 PYTHON ?= python
 
-.PHONY: install data services-up services-down services-logs services-check services-verify docker-train-lock docker-train-build docker-train docker-train-test serving-build serving-test e2e-test kind-up kind-down kind-sample k8s-deploy k8s-test k8s-probe-test k8s-config-test k8s-recovery-test monitoring-up k8s-hpa lint format-check typecheck test check
+.PHONY: install data services-up services-down services-logs services-check services-verify docker-train-lock docker-train-build docker-train docker-train-test serving-build serving-test e2e-test kind-up kind-down kind-sample k8s-deploy k8s-test k8s-probe-test k8s-config-test k8s-recovery-test monitoring-up k8s-hpa load-test lint format-check typecheck test check
 
 install:
 	$(PYTHON) -m pip install -e ".[dev]"
@@ -98,6 +98,15 @@ k8s-test:
 # Resources, config, secrets, and least-privilege access (MF-051).
 k8s-config-test:
 	$(PYTHON) scripts/k8s_config_check.py --context kind-$(KIND_CLUSTER)
+
+# Reproducible k6 load test (MF-057); PROFILE=smoke|light|medium|heavy|ramp.
+PROFILE ?= smoke
+TARGET ?= http://host.docker.internal:8091
+K6_IMAGE = grafana/k6:2.4.0
+load-test:
+	mkdir -p loadtest/results
+	docker run --rm -i -v "$(CURDIR)/loadtest:/scripts:ro" -v "$(CURDIR)/loadtest/results:/results" \
+	  -e PROFILE=$(PROFILE) -e TARGET=$(TARGET) $(K6_IMAGE) run --quiet /scripts/inference.js
 
 # Change the autoscaler's replica limits (MF-056).
 HPA_MIN ?= 2
