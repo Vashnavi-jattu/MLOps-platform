@@ -8,7 +8,8 @@ the number of time series stays bounded:
 - ``method``: the HTTP method.
 - ``status``: the status code for the codes the service returns
   (200, 400, 404, 405, 422, 500, 503), otherwise its class (``2xx`` ...).
-- ``model_version``: the single version this process serves.
+- ``model_version``: the single version this process serves (on every
+  request metric, so versions can be compared during a canary).
 
 Metrics:
 
@@ -49,20 +50,20 @@ class ServiceMetrics:
         self.requests = Counter(
             "mlops_inference_requests_total",
             "HTTP requests handled by the inference service.",
-            ["endpoint", "method", "status"],
+            ["endpoint", "method", "status", "model_version"],
             registry=self.registry,
         )
         self.latency = Histogram(
             "mlops_inference_request_duration_seconds",
             "Time to handle a request, by endpoint.",
-            ["endpoint"],
+            ["endpoint", "model_version"],
             buckets=LATENCY_BUCKETS,
             registry=self.registry,
         )
         self.errors = Counter(
             "mlops_inference_errors_total",
             "Responses with an error status (>= 400).",
-            ["endpoint", "status"],
+            ["endpoint", "status", "model_version"],
             registry=self.registry,
         )
         self.predictions = Counter(
@@ -83,7 +84,13 @@ class ServiceMetrics:
             registry=self.registry,
         )
 
+    # Every request is labelled with the one version this process serves, so
+    # champion and challenger can be compared (MF-063) without unbounded
+    # labels; it is "none" until a model loads.
+    version = "none"
+
     def model_loaded(self, name: str, version: str) -> None:
+        self.version = version
         self.model_info.labels(model_name=name, model_version=version).set(1)
         self.model_ready.set(1)
 
@@ -104,14 +111,20 @@ def install(app: FastAPI, metrics: ServiceMetrics) -> None:
             return response
         finally:
             label = str(status) if status in KNOWN_STATUSES else f"{status // 100}xx"
-            metrics.latency.labels(endpoint=endpoint).observe(
+            version = metrics.version
+            metrics.latency.labels(endpoint=endpoint, model_version=version).observe(
                 time.perf_counter() - started
             )
             metrics.requests.labels(
-                endpoint=endpoint, method=request.method, status=label
+                endpoint=endpoint,
+                method=request.method,
+                status=label,
+                model_version=version,
             ).inc()
             if status >= 400:
-                metrics.errors.labels(endpoint=endpoint, status=label).inc()
+                metrics.errors.labels(
+                    endpoint=endpoint, status=label, model_version=version
+                ).inc()
 
     @app.get("/metrics", include_in_schema=False)
     def prometheus_metrics() -> Response:

@@ -171,12 +171,15 @@ def test_metrics_count_requests_latency_errors_and_version(client):
     text = client.get("/metrics").text
 
     assert (
-        'mlops_inference_requests_total{endpoint="/predict",method="POST",status="200"} 1.0'
+        'mlops_inference_requests_total{endpoint="/predict",method="POST",model_version="1",status="200"} 1.0'
         in text
     )
-    assert 'mlops_inference_errors_total{endpoint="/predict",status="422"} 1.0' in text
     assert (
-        'mlops_inference_requests_total{endpoint="other",method="GET",status="404"} 1.0'
+        'mlops_inference_errors_total{endpoint="/predict",model_version="1",status="422"} 1.0'
+        in text
+    )
+    assert (
+        'mlops_inference_requests_total{endpoint="other",method="GET",model_version="1",status="404"} 1.0'
         in text
     )
     assert 'mlops_inference_predictions_total{model_version="1"} 3.0' in text
@@ -186,7 +189,7 @@ def test_metrics_count_requests_latency_errors_and_version(client):
     )
     assert "mlops_inference_model_ready 1.0" in text
     assert (
-        'mlops_inference_request_duration_seconds_bucket{endpoint="/predict",le="10.0"} 2.0'
+        'mlops_inference_request_duration_seconds_bucket{endpoint="/predict",le="10.0",model_version="1"} 2.0'
         in text
     )
 
@@ -222,4 +225,7 @@ def test_injected_errors_are_counted_as_5xx(registered_models, monkeypatch):
         text = client.get("/metrics").text
     assert response.status_code == 500
     assert response.json()["error"]["code"] == "injected_fault"
-    assert 'mlops_inference_errors_total{endpoint="/predict",status="500"} 1.0' in text
+    assert (
+        'mlops_inference_errors_total{endpoint="/predict",model_version="1",status="500"} 1.0'
+        in text
+    )
