@@ -176,6 +176,47 @@ export interface ReleaseSlot {
   alias_version: string | null;
 }
 
+export type DriftStatus = "stable" | "warning" | "drift" | "insufficient_data";
+
+export interface FeatureDrift {
+  feature: string;
+  psi: number | null;
+  status: DriftStatus;
+  live_samples: number;
+  kind: "numeric" | "categorical";
+  reference_proportions: number[];
+  live_counts: number[];
+  unseen: number;
+}
+
+export interface DriftCheck {
+  id: string;
+  deployment_id: string;
+  model_name: string;
+  model_version: string;
+  checked_at: string;
+  window_hours: number;
+  rows: number;
+  status: DriftStatus;
+  features: FeatureDrift[];
+  reference: {
+    run_id: string;
+    dataset: { sha256: string; rows: number; split: string } | null;
+    created_at: string | null;
+    thresholds: { warning_psi: number; drift_psi: number; min_samples: number };
+  };
+}
+
+export interface DriftHistoryEntry {
+  id: string;
+  checked_at: string;
+  status: DriftStatus;
+  rows: number;
+  window_hours: number;
+  model_version: string;
+  flagged: string[];
+}
+
 export interface Health {
   status: string;
   service_version: string;
@@ -288,6 +329,17 @@ export const api = {
     request<Accepted & { release: Release }>(`/releases/${enc(id)}/deploy`, {
       method: "POST",
     }),
+  drift: (deploymentId: string) =>
+    request<{ latest: DriftCheck | null; history: DriftHistoryEntry[] }>(
+      `/deployments/${enc(deploymentId)}/drift`,
+    ),
+  checkDrift: (deploymentId: string, windowHours: number) =>
+    request<DriftCheck>(
+      `/deployments/${enc(deploymentId)}/drift/check?window_hours=${windowHours}`,
+      { method: "POST" },
+    ),
+  driftOverview: () =>
+    request<(Omit<DriftCheck, "features"> & { flagged: string[] })[]>("/drift"),
   promote: (name: string, version: string, projectId: string) =>
     request<unknown>(
       `/models/${enc(name)}/versions/${enc(version)}/promote`,

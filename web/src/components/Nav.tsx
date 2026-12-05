@@ -12,6 +12,7 @@ const LINKS = [
   { href: "/models", label: "Models" },
   { href: "/deployments", label: "Deployments" },
   { href: "/releases", label: "Releases" },
+  { href: "/drift", label: "Drift" },
 ];
 
 export function isActive(pathname: string, href: string): boolean {
