@@ -52,7 +52,7 @@ docker-train-test: docker-train-build
 
 # Build the reusable inference image (MF-034).
 serving-build:
-	docker build -f docker/serving/Dockerfile --build-arg GIT_SHA=$$(git rev-parse HEAD) -t mlops-serving:0.1.0 .
+	docker build --load -f docker/serving/Dockerfile --build-arg GIT_SHA=$$(git rev-parse HEAD) -t mlops-serving:0.1.0 .
 
 # Container checks for the inference image (needs the Compose stack and a
 # registered model; see tests/integration/test_serving_container.py).
