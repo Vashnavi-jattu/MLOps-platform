@@ -10,6 +10,8 @@ nodes:
       - {containerPort: 30080, hostPort: 8090, listenAddress: "127.0.0.1"}
       # Inference Service (MF-049): http://localhost:8091
       - {containerPort: 30081, hostPort: 8091, listenAddress: "127.0.0.1"}
+      # Canary gateway (MF-061): http://localhost:8092
+      - {containerPort: 30082, hostPort: 8092, listenAddress: "127.0.0.1"}
       # Prometheus (MF-054): http://localhost:9090
       - {containerPort: 30090, hostPort: 9090, listenAddress: "127.0.0.1"}
       # Grafana (MF-055): http://localhost:3001

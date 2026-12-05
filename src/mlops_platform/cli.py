@@ -862,6 +862,135 @@ def auth_revoke_token(
         typer.echo(f"Revoked token '{name}'.")
 
 
+# -------------------------------------------- canary (MF-061 to MF-065)
+
+canary_app = typer.Typer(
+    help="Route traffic between champion and challenger on Kubernetes.",
+    no_args_is_help=True,
+)
+app.add_typer(canary_app, name="canary")
+
+
+def _service_name(deployment_id: str) -> str:
+    """The Kubernetes Service of an adapter-managed deployment."""
+    from mlops_platform.store import PlatformStore
+
+    record = PlatformStore().get_deployment(deployment_id)
+    if record.backend != "kubernetes" or not record.container_name:
+        raise MLOPsError(
+            f"Deployment {deployment_id} is not a Kubernetes deployment; "
+            "deploy with --backend kubernetes."
+        )
+    return str(record.container_name)
+
+
+@canary_app.command(
+    "route",
+    epilog=_examples(
+        "mlops canary route CHAMPION_ID CHALLENGER_ID --percent 10",
+        "mlops canary route CHAMPION_ID --percent 0",
+    ),
+)
+def canary_route(
+    champion: Annotated[str, typer.Argument(help="Champion deployment ID.")],
+    challenger: Annotated[
+        str | None,
+        typer.Argument(help="Challenger deployment ID.", show_default=False),
+    ] = None,
+    percent: Annotated[
+        int, typer.Option(min=0, max=100, help="Share of traffic for the challenger.")
+    ] = 10,
+    output: OutputOption = OutputFormat.text,
+) -> None:
+    """Send PERCENT of gateway traffic to the challenger, the rest to champion."""
+    from mlops_platform.canary import GATEWAY_URL, CanaryGateway, Route
+
+    with _cli_operation():
+        route = CanaryGateway().route(
+            Route(
+                champion=_service_name(champion),
+                challenger=_service_name(challenger) if challenger else None,
+                challenger_percent=percent if challenger else 0,
+            )
+        )
+
+        def render() -> None:
+            typer.echo(
+                f"Gateway {GATEWAY_URL}: {route.champion_percent}% -> {route.champion}"
+                + (
+                    f", {route.challenger_percent}% -> {route.challenger}"
+                    if route.challenger
+                    else ""
+                )
+            )
+
+        _emit(output, route, render)
+
+
+@canary_app.command("status")
+def canary_status(output: OutputOption = OutputFormat.text) -> None:
+    """Show the gateway's current split."""
+    from mlops_platform.canary import GATEWAY_URL, CanaryGateway
+
+    with _cli_operation():
+        route = CanaryGateway().current()
+
+        def render() -> None:
+            if route is None:
+                typer.echo("No gateway yet. Create one with: mlops canary route")
+                return
+            typer.echo(
+                f"Gateway {GATEWAY_URL}: champion {route.champion} "
+                f"{route.champion_percent}%, challenger {route.challenger or '-'} "
+                f"{route.challenger_percent}%"
+            )
+
+        _emit(output, route, render)
+
+
+@canary_app.command(
+    "compare",
+    epilog=_examples(
+        "mlops canary compare 1 2", "mlops canary compare 1 2 --window 5m"
+    ),
+)
+def canary_compare(
+    versions: Annotated[list[str], typer.Argument(help="Model versions to compare.")],
+    window: Annotated[
+        str, typer.Option(help="Prometheus range, e.g. 1m or 15m.")
+    ] = "5m",
+    prometheus_url: Annotated[
+        str | None,
+        typer.Option(
+            envvar="MLOPS_PROMETHEUS_URL",
+            help="Prometheus base URL.",
+            show_default=False,
+        ),
+    ] = None,
+    output: OutputOption = OutputFormat.text,
+) -> None:
+    """Compare request count, error rate, and latency per model version."""
+    from mlops_platform.monitoring import Prometheus
+
+    with _cli_operation():
+        stats = Prometheus(prometheus_url).compare_versions(versions, window)
+
+        def render() -> None:
+            typer.echo(
+                f"{'version':8} {'requests':>9} {'rps':>7} {'5xx':>7} {'p50 ms':>8} {'p95 ms':>8}"
+            )
+            for item in stats:
+                errors = "-" if item.error_rate is None else f"{item.error_rate:.2%}"
+                p50 = "-" if item.p50_ms is None else f"{item.p50_ms:.1f}"
+                p95 = "-" if item.p95_ms is None else f"{item.p95_ms:.1f}"
+                typer.echo(
+                    f"v{item.model_version:7} {item.requests:9.0f} "
+                    f"{item.requests_per_second:7.2f} {errors:>7} {p50:>8} {p95:>8}"
+                )
+
+        _emit(output, stats, render)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the CLI and return 0 on success.
 
