@@ -1,16 +1,28 @@
 # Local Kubernetes cluster for MLOPs (MF-048). Create it with `make kind-up`.
+# Every NodePort is published on 127.0.0.1 only.
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
 name: mlops
 nodes:
   - role: control-plane
-    # NodePorts published on localhost only:
-    #   30080 -> sample app (http://localhost:8090)
-    #   30081 -> inference service (http://localhost:8091)
     extraPortMappings:
-      - containerPort: 30080
-        hostPort: 8090
-        listenAddress: "127.0.0.1"
-      - containerPort: 30081
-        hostPort: 8091
-        listenAddress: "127.0.0.1"
+      # Sample app (MF-048): http://localhost:8090
+      - {containerPort: 30080, hostPort: 8090, listenAddress: "127.0.0.1"}
+      # Inference Service (MF-049): http://localhost:8091
+      - {containerPort: 30081, hostPort: 8091, listenAddress: "127.0.0.1"}
+      # Prometheus (MF-054): http://localhost:9090
+      - {containerPort: 30090, hostPort: 9090, listenAddress: "127.0.0.1"}
+      # Grafana (MF-055): http://localhost:3001
+      - {containerPort: 30300, hostPort: 3001, listenAddress: "127.0.0.1"}
+      # Deployments created by the Kubernetes adapter (MF-052):
+      # NodePorts 30100-30109 -> http://localhost:8100-8109
+      - {containerPort: 30100, hostPort: 8100, listenAddress: "127.0.0.1"}
+      - {containerPort: 30101, hostPort: 8101, listenAddress: "127.0.0.1"}
+      - {containerPort: 30102, hostPort: 8102, listenAddress: "127.0.0.1"}
+      - {containerPort: 30103, hostPort: 8103, listenAddress: "127.0.0.1"}
+      - {containerPort: 30104, hostPort: 8104, listenAddress: "127.0.0.1"}
+      - {containerPort: 30105, hostPort: 8105, listenAddress: "127.0.0.1"}
+      - {containerPort: 30106, hostPort: 8106, listenAddress: "127.0.0.1"}
+      - {containerPort: 30107, hostPort: 8107, listenAddress: "127.0.0.1"}
+      - {containerPort: 30108, hostPort: 8108, listenAddress: "127.0.0.1"}
+      - {containerPort: 30109, hostPort: 8109, listenAddress: "127.0.0.1"}

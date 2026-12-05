@@ -1,0 +1,10 @@
+# Non-secret settings. `make k8s-deploy MODEL= VERSION=` patches the model.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mlops-inference
+data:
+  # Docker Desktop lets pods reach the host's Compose MLflow at this name.
+  MLOPS_TRACKING_URI: "http://host.docker.internal:5001"
+  MLOPS_MODEL_NAME: "iranian-churn-classifier"
+  MLOPS_MODEL_VERSION: "1"

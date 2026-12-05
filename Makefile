@@ -1,7 +1,7 @@
 # Use the Python interpreter from the active virtual environment.
 PYTHON ?= python
 
-.PHONY: install data services-up services-down services-logs services-check services-verify docker-train-lock docker-train-build docker-train docker-train-test serving-build serving-test e2e-test kind-up kind-down kind-sample k8s-deploy k8s-test k8s-probe-test lint format-check typecheck test check
+.PHONY: install data services-up services-down services-logs services-check services-verify docker-train-lock docker-train-build docker-train docker-train-test serving-build serving-test e2e-test kind-up kind-down kind-sample k8s-deploy k8s-test k8s-probe-test k8s-config-test lint format-check typecheck test check
 
 install:
 	$(PYTHON) -m pip install -e ".[dev]"
@@ -85,7 +85,8 @@ kind-sample: kind-up
 # Serve a registered model version from Kubernetes on http://localhost:8091.
 k8s-deploy: kind-up serving-build
 	kind load docker-image mlops-serving:0.1.0 --name $(KIND_CLUSTER)
-	kubectl --context kind-$(KIND_CLUSTER) apply -f k8s/inference/inference.yaml
+	test -f k8s/inference/secrets.env || cp k8s/inference/secrets.env.example k8s/inference/secrets.env
+	kubectl --context kind-$(KIND_CLUSTER) apply -k k8s/inference
 	kubectl --context kind-$(KIND_CLUSTER) -n mlops patch configmap mlops-inference --type merge -p '{"data":{"MLOPS_MODEL_NAME":"$(MODEL)","MLOPS_MODEL_VERSION":"$(VERSION)"}}'
 	kubectl --context kind-$(KIND_CLUSTER) -n mlops rollout restart deploy/mlops-inference
 	kubectl --context kind-$(KIND_CLUSTER) -n mlops rollout status deploy/mlops-inference --timeout=300s
@@ -93,6 +94,10 @@ k8s-deploy: kind-up serving-build
 # Smoke test the Kubernetes Service (MF-049).
 k8s-test:
 	$(PYTHON) scripts/smoke_test.py http://127.0.0.1:8091 --model $(MODEL) --version $(VERSION)
+
+# Resources, config, secrets, and least-privilege access (MF-051).
+k8s-config-test:
+	$(PYTHON) scripts/k8s_config_check.py --context kind-$(KIND_CLUSTER)
 
 # Controlled probe failures (MF-050); restores the deployment afterwards.
 k8s-probe-test:
