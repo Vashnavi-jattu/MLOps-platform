@@ -216,19 +216,27 @@ class DeploymentService:
         model_version: str,
         port: int | None = None,
         image: str | None = None,
+        backend: str | None = None,
     ) -> DeploymentRecord:
-        """Start serving a registered version; returns the 'starting' record."""
+        """Start serving a registered version; returns the 'starting' record.
+
+        ``backend`` picks a runtime by name (used by rollbacks to redeploy on
+        the runtime a release originally used); the default is the service's.
+        """
         details = get_model_version(self.tracking_uri, model_name, model_version)
         if details.status != "READY":
             raise LifecycleError(
                 f"{model_name} v{model_version} is {details.status}, not READY."
             )
+        runtime = self.backend
+        if backend and backend != backend_name(self.backend):
+            runtime = self._backends.setdefault(backend, backend_from_env(backend))
         record = self.store.create_deployment(
-            model_name, str(model_version), backend=backend_name(self.backend)
+            model_name, str(model_version), backend=backend_name(runtime)
         )
         chosen_port = port or _free_port()
         try:
-            started = self.backend.start(
+            started = runtime.start(
                 DeploymentSpec(
                     record.id, model_name, str(model_version), chosen_port, image
                 )

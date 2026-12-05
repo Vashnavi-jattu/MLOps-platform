@@ -142,6 +142,13 @@ class CreateReleaseRequest(_Strict):
     notes: str = Field(default="", max_length=2000)
 
 
+class RollbackRequest(_Strict):
+    model_name: str = Field(min_length=1)
+    environment: Literal["staging", "production"] = "production"
+    role: Literal["champion", "challenger"] = "champion"
+    reason: str = Field(min_length=1, max_length=2000)
+
+
 class DecisionRequest(_Strict):
     reason: str = Field(min_length=1, max_length=2000)
 
@@ -521,6 +528,18 @@ def create_api(
                 entry["alias_version"] = None
             result.append(entry)
         return result
+
+    @router.post("/releases/rollback", tags=["releases"])
+    def rollback_release(body: RollbackRequest, request: Request) -> dict[str, Any]:
+        """Restore the previous healthy release in a slot (audited)."""
+        result = releases.rollback(
+            request.state.actor,
+            body.environment,
+            body.model_name,
+            body.role,
+            body.reason,
+        )
+        return asdict(result)
 
     @router.get("/releases/{release_id}", tags=["releases"])
     def get_release(release_id: str) -> dict[str, Any]:

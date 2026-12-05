@@ -16,6 +16,7 @@ Rules:
 
 import json
 import sqlite3
+import time
 from dataclasses import dataclass
 from typing import Any, Literal
 from uuid import uuid4
@@ -28,7 +29,13 @@ from mlops_platform.store import PlatformStore, utc_now
 
 Environment = Literal["staging", "production"]
 ReleaseState = Literal[
-    "pending_approval", "approved", "rejected", "deployed", "failed", "superseded"
+    "pending_approval",
+    "approved",
+    "rejected",
+    "deployed",
+    "failed",
+    "superseded",
+    "rolled_back",
 ]
 Role = Literal["champion", "challenger"]
 ROLES: tuple[Role, ...] = ("champion", "challenger")
@@ -93,6 +100,25 @@ class Release:
     deployment_id: str | None
     history: list[dict[str, Any]]
     role: str = "champion"
+    # Runtime settings the release was deployed with, reused by rollbacks.
+    deploy_config: str = "{}"
+
+
+@dataclass(frozen=True)
+class RollbackResult:
+    """What a rollback restored and how it was verified (MF-064)."""
+
+    environment: str
+    model_name: str
+    role: str
+    rolled_back_release: str
+    restored_release: str
+    restored_version: str
+    image_digest: str
+    deployment_id: str
+    deployment_status: str
+    prediction_status: int
+    duration_seconds: float
 
 
 @dataclass(frozen=True)
@@ -135,6 +161,11 @@ class ReleaseService:
                 db.execute(
                     "ALTER TABLE releases ADD COLUMN role TEXT NOT NULL "
                     "DEFAULT 'champion'"
+                )
+            if "deploy_config" not in columns:  # added in MF-064
+                db.execute(
+                    "ALTER TABLE releases ADD COLUMN deploy_config TEXT NOT NULL "
+                    "DEFAULT '{}'"
                 )
 
     # -------------------------------------------------------------- reads
@@ -258,10 +289,134 @@ class ReleaseService:
             principal.name,
             f"Deployment {record.id} is {record.status}.",
             deployment_id=record.id,
+            deploy_config=json.dumps({"backend": record.backend}),
         )
         if state == "deployed":
             self._fill_slot(self.get(release_id), alias, principal.name)
         return self.get(release_id)
+
+    def rollback(
+        self,
+        principal: Principal,
+        environment: str,
+        model_name: str,
+        role: Role = "champion",
+        reason: str = "",
+    ) -> RollbackResult:
+        """Restore the previous healthy release in a slot (MF-064).
+
+        Redeploys that release's exact model version and image digest on the
+        runtime it used, waits for the rollout and readiness, checks a live
+        prediction, moves the slot and registry alias back, stops the
+        rolled-back deployment, and records everything in both releases'
+        history. API calls are also written to the audit log.
+        """
+        self._require(principal, "operator")
+        if not reason.strip():
+            raise LifecycleError("Give a reason for the rollback.")
+        started = time.monotonic()
+        current_slots = [
+            s for s in self.slots(environment, model_name) if s.role == role
+        ]
+        if not current_slots:
+            raise NotFoundError(
+                f"No {role} release is deployed for {model_name} in {environment}."
+            )
+        slot = current_slots[0]
+        previous = self._previous_healthy(slot)
+        current = self.get(slot.release_id)
+        config = json.loads(previous.deploy_config or "{}")
+        record = self.deployments.deploy(
+            previous.model_name,
+            previous.model_version,
+            image=previous.image_ref,
+            backend=config.get("backend"),
+        )
+        record = self.deployments.wait_until_healthy(record.id)
+        if record.status != "healthy":
+            raise LifecycleError(
+                f"Rollback deployment {record.id} is {record.status}: {record.error}"
+            )
+        metadata = self.deployments.metadata(record.id)
+        instance = {
+            column["name"]: ("" if column["type"] == "string" else 0)
+            for column in metadata["inputs"]
+        }
+        status, _ = self.deployments.predict(record.id, {"instances": [instance]})
+        if status != 200 or metadata["model_version"] != previous.model_version:
+            raise LifecycleError(
+                f"Rollback deployment {record.id} failed verification "
+                f"(prediction HTTP {status}, serving v{metadata['model_version']})."
+            )
+
+        alias = registry_alias(environment, role)
+        set_alias(
+            self.tracking_uri,
+            model_name,
+            alias,
+            previous.model_version,
+            reason=f"rollback from release {current.id}: {reason}",
+        )
+        with self.store._tx() as db:
+            db.execute(
+                "UPDATE release_slots SET release_id = ?, model_version = ?, "
+                "image_digest = ?, deployment_id = ?, previous_release_id = ?, "
+                "updated_at = ? WHERE environment = ? AND model_name = ? AND role = ?",
+                (
+                    previous.id,
+                    previous.model_version,
+                    previous.image_digest,
+                    record.id,
+                    current.id,
+                    utc_now(),
+                    environment,
+                    model_name,
+                    role,
+                ),
+            )
+        if current.deployment_id:
+            self.deployments.stop(current.deployment_id)
+        self._update(current, "rolled_back", principal.name, f"Rolled back: {reason}")
+        self._update(
+            previous,
+            "deployed",
+            principal.name,
+            f"Restored by rollback from release {current.id} as deployment "
+            f"{record.id}.",
+            deployment_id=record.id,
+        )
+        return RollbackResult(
+            environment=environment,
+            model_name=model_name,
+            role=role,
+            rolled_back_release=current.id,
+            restored_release=previous.id,
+            restored_version=previous.model_version,
+            image_digest=previous.image_digest,
+            deployment_id=record.id,
+            deployment_status=record.status,
+            prediction_status=status,
+            duration_seconds=round(time.monotonic() - started, 2),
+        )
+
+    def _previous_healthy(self, slot: "ReleaseSlot") -> Release:
+        """The most recent other release in this slot that deployed healthily."""
+        candidates = [
+            release
+            for release in self.list_releases()
+            if release.environment == slot.environment
+            and release.model_name == slot.model_name
+            and release.role == slot.role
+            and release.id != slot.release_id
+            and any(event["state"] == "deployed" for event in release.history)
+        ]
+        if not candidates:
+            raise LifecycleError(
+                f"There is no earlier healthy {slot.role} release of "
+                f"{slot.model_name} in {slot.environment} to roll back to."
+            )
+        # list_releases is newest first.
+        return candidates[0]
 
     def ensure_deployable(self, release: Release) -> str:
         """Check lifecycle rules before deploying; return the registry alias."""

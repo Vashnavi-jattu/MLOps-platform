@@ -1073,6 +1073,80 @@ def canary_compare(
         _emit(output, stats, render)
 
 
+# ------------------------------------------------------ rollback (MF-064)
+
+releases_app = typer.Typer(help="Manage approved releases.", no_args_is_help=True)
+app.add_typer(releases_app, name="releases")
+
+
+@releases_app.command(
+    "rollback",
+    epilog=_examples(
+        'mlops releases rollback iranian-churn-classifier --reason "errors after release"',
+        "mlops releases rollback churn --environment staging --role challenger --reason test",
+    ),
+)
+def releases_rollback(
+    model_name: Annotated[str, typer.Argument(help="Registered model name.")],
+    reason: Annotated[str, typer.Option(help="Why you are rolling back (recorded).")],
+    environment: Annotated[
+        str, typer.Option(help="staging or production.")
+    ] = "production",
+    role: Annotated[str, typer.Option(help="champion or challenger.")] = "champion",
+    config_path: ConfigOption = Path("mlops.yaml"),
+    tracking_uri: TrackingOption = None,
+    output: OutputOption = OutputFormat.text,
+) -> None:
+    """Restore the previous healthy release: same image, model, and runtime."""
+    import getpass
+    import os
+
+    from mlops_platform.auth import Principal
+    from mlops_platform.releases import ReleaseService
+
+    with _cli_operation() as operation_id:
+        if role not in ("champion", "challenger"):
+            raise MLOPsError("--role must be champion or challenger.")
+        config = _load(config_path, tracking_uri)
+        service = _deployment_service(config.tracking.tracking_uri)
+        releases = ReleaseService(
+            service.store,
+            service,
+            config.tracking.tracking_uri,
+            os.environ.get("MLOPS_SERVING_IMAGE", "mlops-serving:0.1.0"),
+        )
+        actor = Principal(f"cli:{getpass.getuser()}", "admin")
+        status_code = 500
+        try:
+            result = releases.rollback(actor, environment, model_name, role, reason)  # type: ignore[arg-type]
+            status_code = 200
+        finally:
+            # The control API audits its own calls; CLI rollbacks are
+            # written to the same audit log here.
+            service.store.record_audit(
+                actor=actor.name,
+                role=actor.role,
+                method="CLI",
+                path=f"releases rollback {environment}/{model_name}/{role}",
+                status_code=status_code,
+                request_id=operation_id,
+            )
+
+        def render() -> None:
+            typer.echo(
+                f"Rolled back {model_name} {role} in {environment}: release "
+                f"{result.rolled_back_release} -> {result.restored_release} "
+                f"(v{result.restored_version}, {result.image_digest[:19]}…)"
+            )
+            typer.echo(
+                f"Deployment {result.deployment_id} is {result.deployment_status}; "
+                f"test prediction HTTP {result.prediction_status}; "
+                f"took {result.duration_seconds} s."
+            )
+
+        _emit(output, result, render)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the CLI and return 0 on success.
 
