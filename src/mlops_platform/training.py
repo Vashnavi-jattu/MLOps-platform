@@ -17,10 +17,12 @@ import mlflow.sklearn
 from mlflow.models import infer_signature
 
 from mlops_platform.config import ModelName, ProjectConfig
+from mlops_platform.drift import REFERENCE_ARTIFACT, build_reference
 from mlops_platform.errors import MLOPsError
 from mlops_platform.evaluation import (
     EvaluationMetrics,
     evaluate_pipeline,
+    positive_scores,
     roc_curve_points,
 )
 from mlops_platform.models import TrainedModel, model_params, train_model
@@ -193,6 +195,20 @@ def _train_and_log(
             )
             model_uri = _log_model(
                 trained, features, splits, seed, dataset_sha256, test
+            )
+            # Reference distributions for drift monitoring (MF-066).
+            mlflow.log_dict(
+                build_reference(
+                    splits.X_train,
+                    splits.y_train,
+                    features,
+                    config.dataset.target,
+                    holdout_probabilities=positive_scores(
+                        trained.pipeline, splits.X_test
+                    ),
+                    dataset_sha256=dataset_sha256,
+                ),
+                REFERENCE_ARTIFACT,
             )
         except Exception as exc:
             duration = time.perf_counter() - started
