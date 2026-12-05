@@ -1,7 +1,7 @@
 # Use the Python interpreter from the active virtual environment.
 PYTHON ?= python
 
-.PHONY: install data services-up services-down services-logs services-check services-verify docker-train-lock docker-train-build docker-train docker-train-test serving-build serving-test e2e-test kind-up kind-down kind-sample k8s-deploy k8s-test k8s-probe-test k8s-config-test k8s-recovery-test monitoring-up k8s-hpa load-test alert-test autoscale-report lint format-check typecheck test check
+.PHONY: install data services-up services-down services-logs services-check services-verify docker-train-lock docker-train-build docker-train docker-train-test serving-build serving-test e2e-test kind-up kind-down kind-sample k8s-deploy k8s-test k8s-probe-test k8s-config-test k8s-recovery-test monitoring-up k8s-hpa load-test alert-test autoscale-report canary-split-test canary-test canary-rollback-test lint format-check typecheck test check
 
 install:
 	$(PYTHON) -m pip install -e ".[dev]"
@@ -115,6 +115,17 @@ alert-test:
 # Ramp load and record autoscaling to docs/reports/autoscaling.md (MF-058).
 autoscale-report:
 	$(PYTHON) scripts/autoscale_report.py
+
+# Canary checks (MF-061, MF-062, MF-065). CHAMPION and CHALLENGER are
+# Kubernetes deployment IDs serving different versions.
+canary-split-test:
+	$(PYTHON) scripts/canary_split_check.py $(CHAMPION) $(CHALLENGER)
+
+canary-test:
+	$(PYTHON) scripts/canary_rollout_check.py $(CHAMPION) $(CHALLENGER)
+
+canary-rollback-test:
+	$(PYTHON) scripts/canary_rollout_check.py $(CHAMPION) $(CHALLENGER) --fault-error-rate 0.3 --report docs/reports/canary-rollback.md
 
 # Change the autoscaler's replica limits (MF-056).
 HPA_MIN ?= 2
