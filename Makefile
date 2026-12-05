@@ -1,7 +1,7 @@
 # Use the Python interpreter from the active virtual environment.
 PYTHON ?= python
 
-.PHONY: install data services-up services-down services-logs services-check services-verify docker-train-lock docker-train-build docker-train docker-train-test serving-build serving-test e2e-test kind-up kind-down kind-sample k8s-deploy k8s-test k8s-probe-test k8s-config-test k8s-recovery-test monitoring-up k8s-hpa load-test lint format-check typecheck test check
+.PHONY: install data services-up services-down services-logs services-check services-verify docker-train-lock docker-train-build docker-train docker-train-test serving-build serving-test e2e-test kind-up kind-down kind-sample k8s-deploy k8s-test k8s-probe-test k8s-config-test k8s-recovery-test monitoring-up k8s-hpa load-test alert-test autoscale-report lint format-check typecheck test check
 
 install:
 	$(PYTHON) -m pip install -e ".[dev]"
@@ -107,6 +107,14 @@ load-test:
 	mkdir -p loadtest/results
 	docker run --rm -i -v "$(CURDIR)/loadtest:/scripts:ro" -v "$(CURDIR)/loadtest/results:/results" \
 	  -e PROFILE=$(PROFILE) -e TARGET=$(TARGET) $(K6_IMAGE) run --quiet /scripts/inference.js
+
+# Trigger each alert under controlled faults (MF-059).
+alert-test:
+	$(PYTHON) scripts/alert_check.py --context kind-$(KIND_CLUSTER)
+
+# Ramp load and record autoscaling to docs/reports/autoscaling.md (MF-058).
+autoscale-report:
+	$(PYTHON) scripts/autoscale_report.py
 
 # Change the autoscaler's replica limits (MF-056).
 HPA_MIN ?= 2
