@@ -10,6 +10,7 @@
 //   light   10 rps for 2 min                        normal traffic
 //   medium  40 rps for 2 min                        busy traffic
 //   heavy   100 rps for 2 min                       stress
+//   peak    80 rps for 2 min                        the ramp's plateau, held
 //   ramp    5 -> 80 rps over 3 min, hold 2 min,     autoscaling (MF-058)
 //           back to 5 rps over 1 min, then 3 min at 5 rps
 //
@@ -28,6 +29,7 @@ const PROFILES = {
   light: [{ duration: "2m", target: 10 }],
   medium: [{ duration: "2m", target: 40 }],
   heavy: [{ duration: "2m", target: 100 }],
+  peak: [{ duration: "2m", target: 80 }],
   ramp: [
     { duration: "3m", target: 80 },
     { duration: "2m", target: 80 },

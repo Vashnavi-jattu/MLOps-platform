@@ -258,7 +258,7 @@ class KubernetesBackend:
 
     def _labels(self, name: str, spec: DeploymentSpec) -> dict[str, str]:
         return {
-            "app.kubernetes.io/name": "mlops-inference",
+            "app.kubernetes.io/name": "mlops-model",
             "app.kubernetes.io/instance": name,
             "app.kubernetes.io/component": "inference",
             "app.kubernetes.io/managed-by": MANAGED_BY,
@@ -356,7 +356,7 @@ class KubernetesBackend:
                                     "capabilities": {"drop": ["ALL"]},
                                 },
                                 "resources": {
-                                    "requests": {"cpu": "100m", "memory": "384Mi"},
+                                    "requests": {"cpu": "250m", "memory": "384Mi"},
                                     "limits": {"cpu": "1", "memory": "768Mi"},
                                 },
                                 "volumeMounts": [

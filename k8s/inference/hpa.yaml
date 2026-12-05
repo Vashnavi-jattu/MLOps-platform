@@ -1,6 +1,6 @@
 # Horizontal Pod Autoscaler for the inference Deployment (MF-056).
 # Scales on average CPU utilization relative to the pods' CPU request
-# (100m). Change the replica limits with `make k8s-hpa HPA_MIN= HPA_MAX=`.
+# (250m). Change the replica limits with `make k8s-hpa HPA_MIN= HPA_MAX=`.
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:
@@ -11,7 +11,7 @@ spec:
     kind: Deployment
     name: mlops-inference
   minReplicas: 2
-  maxReplicas: 6
+  maxReplicas: 10
   metrics:
     - type: Resource
       resource:

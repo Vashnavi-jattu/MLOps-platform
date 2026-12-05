@@ -74,8 +74,10 @@ spec:
             capabilities:
               drop: ["ALL"]
           resources:
+            # The CPU request is the HPA's baseline: 60% of 250m is where
+            # it adds pods (see docs/reports/autoscaling.md).
             requests:
-              cpu: 100m
+              cpu: 250m
               memory: 384Mi
             limits:
               cpu: "1"

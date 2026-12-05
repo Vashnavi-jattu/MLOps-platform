@@ -1,7 +1,7 @@
 # Use the Python interpreter from the active virtual environment.
 PYTHON ?= python
 
-.PHONY: install data services-up services-down services-logs services-check services-verify docker-train-lock docker-train-build docker-train docker-train-test serving-build serving-test e2e-test kind-up kind-down kind-sample k8s-deploy k8s-test k8s-probe-test k8s-config-test k8s-recovery-test monitoring-up k8s-hpa load-test alert-test autoscale-report canary-split-test canary-test canary-rollback-test drift-test lint format-check typecheck test check
+.PHONY: install data services-up services-down services-logs services-check services-verify docker-train-lock docker-train-build docker-train docker-train-test serving-build serving-test e2e-test kind-up kind-down kind-sample k8s-deploy k8s-test k8s-probe-test k8s-config-test k8s-recovery-test monitoring-up k8s-hpa load-test alert-test autoscale-report canary-split-test canary-test canary-rollback-test drift-test load-test-cluster lint format-check typecheck test check
 
 install:
 	$(PYTHON) -m pip install -e ".[dev]"
@@ -132,9 +132,17 @@ canary-rollback-test:
 drift-test:
 	$(PYTHON) scripts/drift_simulation.py $(MODEL) $(VERSION)
 
+# The same k6 profiles from inside the cluster, straight to the Service.
+load-test-cluster:
+	kubectl --context kind-$(KIND_CLUSTER) -n mlops delete job k6-load --ignore-not-found >/dev/null
+	kubectl --context kind-$(KIND_CLUSTER) -n mlops create configmap k6-script --from-file=inference.js=loadtest/inference.js --dry-run=client -o yaml | kubectl --context kind-$(KIND_CLUSTER) apply -f - >/dev/null
+	sed 's/PROFILE_PLACEHOLDER/$(PROFILE)/' k8s/loadtest/k6-job.yaml | kubectl --context kind-$(KIND_CLUSTER) apply -f - >/dev/null
+	kubectl --context kind-$(KIND_CLUSTER) -n mlops wait --for=condition=complete job/k6-load --timeout=900s >/dev/null || true
+	kubectl --context kind-$(KIND_CLUSTER) -n mlops logs job/k6-load | grep "profile="
+
 # Change the autoscaler's replica limits (MF-056).
 HPA_MIN ?= 2
-HPA_MAX ?= 6
+HPA_MAX ?= 10
 k8s-hpa:
 	kubectl --context kind-$(KIND_CLUSTER) -n mlops patch hpa mlops-inference --type merge -p '{"spec":{"minReplicas":$(HPA_MIN),"maxReplicas":$(HPA_MAX)}}'
 	kubectl --context kind-$(KIND_CLUSTER) -n mlops get hpa mlops-inference

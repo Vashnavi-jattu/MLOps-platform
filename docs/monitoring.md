@@ -42,8 +42,8 @@ versions served, and firing alerts.
 ## Autoscaling (MF-056)
 
 [`k8s/inference/hpa.yaml`](../k8s/inference/hpa.yaml) scales the
-`mlops-inference` Deployment on average CPU (target 60% of the 100m
-request) between 2 and 6 replicas, adding up to 2 pods every 15 s and
+`mlops-inference` Deployment on average CPU (target 60% of the 250m
+request) between 2 and 10 replicas, adding up to 2 pods every 15 s and
 removing 1 every 30 s after a 60 s stabilization window. Change the limits
 with:
 
@@ -63,6 +63,7 @@ kubectl --context kind-mlops -n mlops get hpa
 | `light` | 10 rps for 2 min |
 | `medium` | 40 rps for 2 min |
 | `heavy` | 100 rps for 2 min |
+| `peak` | 80 rps for 2 min (the ramp's plateau) |
 | `ramp` | 5 to 80 rps over 3 min, hold 2 min, down to 5 rps, then 3 min at 5 rps |
 
 ```bash
@@ -83,11 +84,15 @@ First recorded runs on kind (2 replicas, Apple silicon laptop):
 
 ## Autoscaling report (MF-058)
 
-`make autoscale-report` runs the `ramp` profile and records request rate,
-P95 latency, errors, CPU, and replicas every 10 s. The latest run is in
-[`reports/autoscaling.md`](reports/autoscaling.md): the HPA went from 2 to 6
-replicas in about 70 s and back to 2 after the load dropped, and 6 replicas
-were not enough to keep P95 under 500 ms at 80 rps.
+`make autoscale-report` runs the `ramp` profile inside the cluster and
+records request rate, P95 latency, errors, CPU, and replicas every 10 s. The
+latest run is in [`reports/autoscaling.md`](reports/autoscaling.md): at 80
+rps with 10 replicas, P95 stayed between 25 and 68 ms (one window at 192
+ms), with no failed requests; P95 reached 400-712 ms only while pods were
+still being added. The first run's high latency came mostly from sending
+load through Docker Desktop's port forwarding, so use
+`make load-test-cluster PROFILE=...` for capacity numbers and
+`make load-test` (from the host) only for end-to-end checks.
 
 ## Alerts (MF-059)
 

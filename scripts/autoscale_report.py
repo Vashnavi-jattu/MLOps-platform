@@ -117,8 +117,10 @@ def main(argv: list[str]) -> int:
 
     started = time.monotonic()
     started_at = datetime.now(UTC)
+    # k6 runs inside the cluster: Docker Desktop's host port forwarding
+    # adds seconds of latency at this rate and would hide the pods' own.
     k6 = subprocess.Popen(
-        ["make", "load-test", "PROFILE=ramp"],
+        ["make", "load-test-cluster", "PROFILE=ramp"],
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
     )  # fmt: skip
     rows: list[dict[str, Any]] = []
@@ -165,9 +167,10 @@ def main(argv: list[str]) -> int:
         "## Setup",
         "",
         f"- HPA: {limits['min']} to {limits['max']} replicas, target "
-        f"{limits['target_cpu']}% average CPU of the 100m request.",
+        f"{limits['target_cpu']}% average CPU of the 250m request.",
         "- Load: k6 `ramp` profile (5 -> 80 rps over 3 min, hold 2 min, "
-        "back to 5 rps over 1 min, 3 min at 5 rps), one instance per request.",
+        "back to 5 rps over 1 min, 3 min at 5 rps), one instance per request, "
+        "run inside the cluster against the Service (`make load-test-cluster`).",
         "- Samples every 10 s from Prometheus (30 s rate windows) and the HPA.",
         "",
         "## Summary",
