@@ -949,6 +949,88 @@ def canary_status(output: OutputOption = OutputFormat.text) -> None:
 
 
 @canary_app.command(
+    "rollout",
+    epilog=_examples(
+        "mlops canary rollout CHAMPION_ID CHALLENGER_ID",
+        "mlops canary rollout CHAMPION_ID CHALLENGER_ID --stages 10,50,100 --window 60",
+    ),
+)
+def canary_rollout(
+    champion: Annotated[str, typer.Argument(help="Champion deployment ID.")],
+    challenger: Annotated[str, typer.Argument(help="Challenger deployment ID.")],
+    stages: Annotated[
+        str, typer.Option(help="Challenger traffic percentages, ending at 100.")
+    ] = "10,25,50,100",
+    window: Annotated[
+        int, typer.Option(min=5, help="Seconds to observe each stage.")
+    ] = 30,
+    max_error_rate: Annotated[
+        float, typer.Option(min=0, max=1, help="Highest allowed 5xx share.")
+    ] = 0.02,
+    max_p95_ms: Annotated[
+        float, typer.Option(min=1, help="Highest allowed P95 (ms).")
+    ] = 500,
+    min_requests: Annotated[
+        int, typer.Option(min=0, help="Requests the challenger must serve per stage.")
+    ] = 10,
+    output: OutputOption = OutputFormat.text,
+) -> None:
+    """Shift traffic in stages, checking health gates; roll back on failure."""
+    from mlops_platform.progressive import CanaryPolicy, ProgressiveRollout
+    from mlops_platform.store import PlatformStore
+
+    with _cli_operation():
+        try:
+            percents = tuple(int(part) for part in stages.split(","))
+        except ValueError as exc:
+            raise MLOPsError("--stages must be comma-separated integers.") from exc
+        policy = CanaryPolicy(
+            percents, window, max_error_rate, max_p95_ms, min_requests
+        )
+        quiet = output is OutputFormat.json
+        engine = ProgressiveRollout(
+            PlatformStore(), log=(lambda _: None) if quiet else typer.echo
+        )
+        run = engine.run(champion, challenger, policy)
+        if quiet:
+            _emit(output, run, lambda: None)
+        if run.status != "promoted":
+            from mlops_platform.errors import LifecycleError
+
+            raise LifecycleError(f"Canary {run.id} {run.status}: {run.failure_reason}")
+
+
+@canary_app.command("history")
+def canary_history(output: OutputOption = OutputFormat.text) -> None:
+    """List canary runs with their stages, outcome, and recovery time."""
+    from mlops_platform.progressive import ProgressiveRollout
+    from mlops_platform.store import PlatformStore
+
+    with _cli_operation():
+        runs = ProgressiveRollout(PlatformStore()).history()
+
+        def render() -> None:
+            if not runs:
+                typer.echo("No canary runs yet.")
+            for run in runs:
+                reached = [str(s["percent"]) for s in run["stages"]]
+                recovery = (
+                    f", recovered in {run['recovery_seconds']} s"
+                    if run["recovery_seconds"] is not None
+                    else ""
+                )
+                typer.echo(
+                    f"{run['id']}  {run['status']:12} {run['champion_deployment']} -> "
+                    f"{run['challenger_deployment']}  stages {'/'.join(reached)}%"
+                    f"{recovery}"
+                )
+                if run["failure_reason"]:
+                    typer.echo(f"  {run['failure_reason']}")
+
+        _emit(output, runs, render)
+
+
+@canary_app.command(
     "compare",
     epilog=_examples(
         "mlops canary compare 1 2", "mlops canary compare 1 2 --window 5m"

@@ -35,8 +35,8 @@ class Prometheus:
         ).rstrip("/")
         self.timeout = timeout
 
-    def query(self, expression: str) -> dict[str, float]:
-        """Run an instant query; map each series' model_version to its value."""
+    def query(self, expression: str, key: str = "model_version") -> dict[str, float]:
+        """Run an instant query; map each series' ``key`` label to its value."""
         url = f"{self.url}/api/v1/query?{urllib.parse.urlencode({'query': expression})}"
         try:
             with urllib.request.urlopen(url, timeout=self.timeout) as response:
@@ -47,10 +47,10 @@ class Prometheus:
             ) from exc
         values: dict[str, float] = {}
         for series in body.get("data", {}).get("result", []):
-            key = series["metric"].get("model_version", "")
+            label = series["metric"].get(key, "")
             value = float(series["value"][1])
             if value == value:  # skip NaN (no traffic in the window)
-                values[key] = value
+                values[label] = value
         return values
 
     def compare_versions(
@@ -60,34 +60,45 @@ class Prometheus:
         selector = 'endpoint="/predict"'
         if app:
             selector += f',app=~"{app}"'
-        version_re = "|".join(versions)
-        selector += f',model_version=~"{version_re}"'
-        rate = f"sum by (model_version) (rate(mlops_inference_requests_total{{{selector}}}[{window}]))"
-        total = f"sum by (model_version) (increase(mlops_inference_requests_total{{{selector}}}[{window}]))"
+        selector += f',model_version=~"{"|".join(versions)}"'
+        return self._stats("model_version", versions, selector, window)
+
+    def compare_apps(self, apps: list[str], window: str = "1m") -> list[VersionStats]:
+        """The same statistics per Deployment (``app`` label); used by canary
+        gates, where champion and challenger may serve the same version."""
+        selector = f'endpoint="/predict",app=~"{"|".join(apps)}"'
+        return self._stats("app", apps, selector, window)
+
+    def _stats(
+        self, group: str, keys: list[str], selector: str, window: str
+    ) -> list[VersionStats]:
+        metric = "mlops_inference_requests_total"
+        rate = f"sum by ({group}) (rate({metric}{{{selector}}}[{window}]))"
+        total = f"sum by ({group}) (increase({metric}{{{selector}}}[{window}]))"
         errors = (
-            f'sum by (model_version) (rate(mlops_inference_requests_total{{{selector},status=~"5.."}}[{window}]))'
+            f'sum by ({group}) (rate({metric}{{{selector},status=~"5.."}}[{window}]))'
             f" / {rate}"
         )
 
         def quantile(q: float) -> str:
             return (
-                f"1000 * histogram_quantile({q}, sum by (model_version, le) "
+                f"1000 * histogram_quantile({q}, sum by ({group}, le) "
                 f"(rate(mlops_inference_request_duration_seconds_bucket{{{selector}}}[{window}])))"
             )
 
-        rates, totals = self.query(rate), self.query(total)
-        error_rates = self.query(f"({errors}) or ({rate} * 0)")
-        p50, p95 = self.query(quantile(0.5)), self.query(quantile(0.95))
+        rates, totals = self.query(rate, group), self.query(total, group)
+        error_rates = self.query(f"({errors}) or ({rate} * 0)", group)
+        p50, p95 = self.query(quantile(0.5), group), self.query(quantile(0.95), group)
         return [
             VersionStats(
-                model_version=version,
-                requests=round(totals.get(version, 0.0), 1),
-                requests_per_second=round(rates.get(version, 0.0), 3),
-                error_rate=_round(error_rates.get(version)),
-                p50_ms=_round(p50.get(version)),
-                p95_ms=_round(p95.get(version)),
+                model_version=key,
+                requests=round(totals.get(key, 0.0), 1),
+                requests_per_second=round(rates.get(key, 0.0), 3),
+                error_rate=_round(error_rates.get(key)),
+                p50_ms=_round(p50.get(key)),
+                p95_ms=_round(p95.get(key)),
             )
-            for version in versions
+            for key in keys
         ]
 
 
