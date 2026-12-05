@@ -1,0 +1,12 @@
+# Alertmanager receives the inference alerts (MF-059). Locally they are only
+# held for inspection (http://localhost:9093 via `kubectl port-forward`, or
+# the API used by scripts/alert_check.py). Add a receiver such as email,
+# Slack, or a webhook here to notify people.
+route:
+  receiver: default
+  group_by: [alertname, app]
+  group_wait: 5s
+  group_interval: 30s
+  repeat_interval: 4h
+receivers:
+  - name: default

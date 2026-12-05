@@ -1,0 +1,47 @@
+# Availability and performance alerts (MF-059). `app` is the Deployment.
+# Thresholds are deliberately short ("for" durations) so the controlled
+# tests in scripts/alert_check.py finish in minutes.
+groups:
+  - name: mlops-inference
+    rules:
+      - alert: InferenceHighErrorRate
+        # More than 5% of predictions fail with a server error.
+        expr: |
+          (
+            sum by (app) (rate(mlops_inference_requests_total{endpoint="/predict", status=~"5.."}[1m]))
+            /
+            sum by (app) (rate(mlops_inference_requests_total{endpoint="/predict"}[1m]))
+          ) > 0.05
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.app }}: {{ $value | humanizePercentage }} of predictions fail"
+          description: >-
+            More than 5% of /predict requests returned 5xx for 30 seconds.
+
+      - alert: InferenceHighLatencyP95
+        # P95 prediction latency above 500 ms.
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (app, le) (rate(mlops_inference_request_duration_seconds_bucket{endpoint="/predict"}[1m]))
+          ) > 0.5
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.app }}: P95 latency is {{ $value | humanizeDuration }}"
+          description: P95 /predict latency has been above 500 ms for 30 seconds.
+
+      - alert: InferencePodsUnavailable
+        # Desired replicas are not all available.
+        expr: kube_deployment_status_replicas_unavailable{namespace="mlops"} > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.deployment }}: {{ $value }} replica(s) unavailable"
+          description: >-
+            A Deployment in the mlops namespace has had unavailable replicas
+            for 1 minute (failed rollout, crash loop, or a model that cannot load).
