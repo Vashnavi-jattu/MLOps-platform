@@ -1,7 +1,7 @@
 # Use the Python interpreter from the active virtual environment.
 PYTHON ?= python
 
-.PHONY: install data services-up services-down services-logs services-check services-verify docker-train-lock docker-train-build docker-train docker-train-test serving-build serving-test e2e-test kind-up kind-down kind-sample k8s-deploy k8s-test k8s-probe-test k8s-config-test k8s-recovery-test monitoring-up k8s-hpa load-test alert-test autoscale-report canary-split-test canary-test canary-rollback-test lint format-check typecheck test check
+.PHONY: install data services-up services-down services-logs services-check services-verify docker-train-lock docker-train-build docker-train docker-train-test serving-build serving-test e2e-test kind-up kind-down kind-sample k8s-deploy k8s-test k8s-probe-test k8s-config-test k8s-recovery-test monitoring-up k8s-hpa load-test alert-test autoscale-report canary-split-test canary-test canary-rollback-test drift-test lint format-check typecheck test check
 
 install:
 	$(PYTHON) -m pip install -e ".[dev]"
@@ -126,6 +126,11 @@ canary-test:
 
 canary-rollback-test:
 	$(PYTHON) scripts/canary_rollout_check.py $(CHAMPION) $(CHALLENGER) --fault-error-rate 0.3 --report docs/reports/canary-rollback.md
+
+# Synthetic drift test on the real dataset (MF-068); needs a model version
+# trained after MF-066, e.g. make drift-test MODEL=iranian-churn-classifier VERSION=3
+drift-test:
+	$(PYTHON) scripts/drift_simulation.py $(MODEL) $(VERSION)
 
 # Change the autoscaler's replica limits (MF-056).
 HPA_MIN ?= 2

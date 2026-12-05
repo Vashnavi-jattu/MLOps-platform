@@ -1147,6 +1147,51 @@ def releases_rollback(
         _emit(output, result, render)
 
 
+# --------------------------------------------------------- drift (MF-068)
+
+drift_app = typer.Typer(help="Check deployments for input drift.", no_args_is_help=True)
+app.add_typer(drift_app, name="drift")
+
+
+@drift_app.command(
+    "check",
+    epilog=_examples(
+        "mlops drift check DEPLOYMENT_ID", "mlops drift check ID --window-hours 6"
+    ),
+)
+def drift_check(
+    deployment_id: Annotated[str, typer.Argument(help="Healthy deployment ID.")],
+    window_hours: Annotated[
+        int, typer.Option(min=1, max=168, help="Hours of inputs to compare.")
+    ] = 1,
+    config_path: ConfigOption = Path("mlops.yaml"),
+    tracking_uri: TrackingOption = None,
+    output: OutputOption = OutputFormat.text,
+) -> None:
+    """Compare recent inputs with the training reference (PSI per feature)."""
+    from mlops_platform.drift_checks import DriftService
+
+    with _cli_operation():
+        config = _load(config_path, tracking_uri)
+        service = _deployment_service(config.tracking.tracking_uri)
+        check = DriftService(
+            service.store, service, config.tracking.tracking_uri
+        ).check(deployment_id, window_hours)
+
+        def render() -> None:
+            typer.echo(
+                f"{check.model_name} v{check.model_version}: {check.status.upper()} "
+                f"({check.rows} inputs in the last {check.window_hours} h)"
+            )
+            for feature in sorted(check.features, key=lambda f: -(f["psi"] or 0)):
+                value = "-" if feature["psi"] is None else f"{feature['psi']:.3f}"
+                typer.echo(
+                    f"  {feature['feature']:24} PSI {value:>6}  {feature['status']}"
+                )
+
+        _emit(output, check, render)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the CLI and return 0 on success.
 

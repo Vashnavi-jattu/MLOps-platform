@@ -43,6 +43,7 @@ from mlops_platform.deployments import (
     DeploymentService,
     backend_from_env,
 )
+from mlops_platform.drift_checks import DriftService
 from mlops_platform.errors import (
     ConfigurationError,
     DatasetValidationError,
@@ -258,6 +259,7 @@ def create_api(
     app.state.store = store
     app.state.executor = pool
     app.state.deployments = deployments
+    drift = DriftService(store, deployments, settings.tracking_uri)
     releases = ReleaseService(
         store,
         deployments,
@@ -496,6 +498,56 @@ def create_api(
     @router.get("/deployments/{deployment_id}/metadata", tags=["deployments"])
     def deployment_metadata(deployment_id: str) -> Any:
         return deployments.metadata(deployment_id)
+
+    @router.get("/deployments/{deployment_id}/drift", tags=["drift"])
+    def deployment_drift(deployment_id: str, limit: int = 50) -> dict[str, Any]:
+        """Latest drift check and history for a deployment (MF-069)."""
+        store.get_deployment(deployment_id)
+        checks = [asdict(c) for c in drift.history(deployment_id, limit)]
+        return {
+            "latest": checks[0] if checks else None,
+            "history": [
+                {
+                    k: c[k]
+                    for k in (
+                        "id",
+                        "checked_at",
+                        "status",
+                        "rows",
+                        "window_hours",
+                        "model_version",
+                    )
+                }
+                | {
+                    "flagged": [
+                        f["feature"]
+                        for f in c["features"]
+                        if f["status"] in ("warning", "drift")
+                    ]
+                }
+                for c in checks
+            ],
+        }
+
+    @router.post("/deployments/{deployment_id}/drift/check", tags=["drift"])
+    def check_drift(deployment_id: str, window_hours: int = 1) -> dict[str, Any]:
+        """Compare recent inputs with the training reference now (MF-068)."""
+        return asdict(drift.check(deployment_id, window_hours))
+
+    @router.get("/drift", tags=["drift"])
+    def drift_overview(limit: int = 200) -> list[dict[str, Any]]:
+        """Recent drift checks across deployments, newest first."""
+        return [
+            {k: v for k, v in asdict(c).items() if k != "features"}
+            | {
+                "flagged": [
+                    f["feature"]
+                    for f in c.features
+                    if f["status"] in ("warning", "drift")
+                ]
+            }
+            for c in drift.history(None, limit)
+        ]
 
     @router.delete("/deployments/{deployment_id}", tags=["deployments"])
     def stop_deployment(deployment_id: str) -> dict[str, Any]:
