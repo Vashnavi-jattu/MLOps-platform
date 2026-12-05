@@ -11,6 +11,7 @@ resources:
   - deployment.yaml
   - service.yaml
   - networkpolicy.yaml
+  - hpa.yaml
 secretGenerator:
   # Values live in secrets.env (gitignored); copy secrets.env.example first.
   - name: mlops-inference-secrets

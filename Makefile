@@ -1,7 +1,7 @@
 # Use the Python interpreter from the active virtual environment.
 PYTHON ?= python
 
-.PHONY: install data services-up services-down services-logs services-check services-verify docker-train-lock docker-train-build docker-train docker-train-test serving-build serving-test e2e-test kind-up kind-down kind-sample k8s-deploy k8s-test k8s-probe-test k8s-config-test k8s-recovery-test monitoring-up lint format-check typecheck test check
+.PHONY: install data services-up services-down services-logs services-check services-verify docker-train-lock docker-train-build docker-train docker-train-test serving-build serving-test e2e-test kind-up kind-down kind-sample k8s-deploy k8s-test k8s-probe-test k8s-config-test k8s-recovery-test monitoring-up k8s-hpa lint format-check typecheck test check
 
 install:
 	$(PYTHON) -m pip install -e ".[dev]"
@@ -98,6 +98,13 @@ k8s-test:
 # Resources, config, secrets, and least-privilege access (MF-051).
 k8s-config-test:
 	$(PYTHON) scripts/k8s_config_check.py --context kind-$(KIND_CLUSTER)
+
+# Change the autoscaler's replica limits (MF-056).
+HPA_MIN ?= 2
+HPA_MAX ?= 6
+k8s-hpa:
+	kubectl --context kind-$(KIND_CLUSTER) -n mlops patch hpa mlops-inference --type merge -p '{"spec":{"minReplicas":$(HPA_MIN),"maxReplicas":$(HPA_MAX)}}'
+	kubectl --context kind-$(KIND_CLUSTER) -n mlops get hpa mlops-inference
 
 # Prometheus, Grafana, Alertmanager, kube-state-metrics, and Metrics Server.
 monitoring-up: kind-up
