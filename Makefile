@@ -48,7 +48,7 @@ docker-train: docker-train-build
 
 # End-to-end check: containerized training, then retrieval after exit.
 docker-train-test: docker-train-build
-	MLOPS_DOCKER_TESTS=1 $(PYTHON) -B -m pytest tests/integration -v
+	MLOPS_DOCKER_TESTS=1 $(PYTHON) -B -m pytest tests/integration/test_container_training.py -v
 
 # Build the reusable inference image (MF-034).
 serving-build:
