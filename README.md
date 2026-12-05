@@ -6,7 +6,7 @@ The platform is planned to include a Python CLI, a FastAPI control API, and a Ne
 
 ## Project status
 
-The product specification is drafted in [`docs/product-specification.md`](docs/product-specification.md). User stories MF-004 through MF-050 are implemented and verified locally:
+The product specification is drafted in [`docs/product-specification.md`](docs/product-specification.md). User stories MF-004 through MF-060 are implemented and verified locally:
 
 - **Foundation (MF-004–MF-010):** package scaffold, Ruff/mypy/pytest/pre-commit, typed YAML configuration, structured logging, Makefile and CI, the Iranian Churn dataset, and dataset schema validation.
 - **Baseline ML pipeline (MF-011–MF-014):** stratified train/validation/test splits, a leakage-safe scikit-learn preprocessing pipeline, logistic regression and random forest with configurable seed and hyperparameters, held-out metrics, and reloadable model bundles with dataset SHA256 and a dependency snapshot.
@@ -20,7 +20,10 @@ The product specification is drafted in [`docs/product-specification.md`](docs/p
 - **Operations and delivery (MF-041–MF-047):** a deployments page with predictions and status history; API tokens with viewer, operator, and admin roles, an audit log, and an optional read-only public mode; backend, frontend, image (Trivy-scanned, published to GHCR by digest), and staging smoke-test workflows ([`docs/ci-cd.md`](docs/ci-cd.md)); and digest-pinned releases that need an admin's approval.
 - **Local Kubernetes (MF-048–MF-050):** a kind cluster, a two-replica inference Deployment and Service, and startup, readiness, and liveness probes verified under controlled failures ([`docs/kubernetes.md`](docs/kubernetes.md)).
 
-The Kubernetes deployment adapter, monitoring, canary releases, drift detection, and Azure come next (MF-051 onward). The backlog contains 80 user stories, MF-001 through MF-080, tracked as GitHub issues. A feature is considered implemented only after it works and has been verified; roadmap entries are not claims of existing functionality.
+- **Kubernetes operations (MF-051–MF-053):** hardened manifests with resources, ConfigMap, Secret, and least-privilege service accounts; `mlops deploy --backend kubernetes`, which pins images and reports exact rollout status; and recovery and failed-rollout tests with rollback.
+- **Observability and scale (MF-054–MF-060):** Prometheus metrics, a Grafana dashboard, CPU autoscaling, k6 load tests, a recorded autoscaling report, alerts verified under controlled faults ([`docs/monitoring.md`](docs/monitoring.md)), and champion and challenger releases tracked by release ID, registry alias, and deployment.
+
+Weighted canary routing, rollback automation, drift detection, and Azure come next (MF-061 onward). The backlog contains 80 user stories, MF-001 through MF-080, tracked as GitHub issues. A feature is considered implemented only after it works and has been verified; roadmap entries are not claims of existing functionality.
 
 ## Development plan
 

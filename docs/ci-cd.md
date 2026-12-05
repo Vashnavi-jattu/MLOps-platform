@@ -54,3 +54,17 @@ inference image digest for `staging` or `production`:
 
 Every step is stored in the release's history with actor, time, and
 message, and the decision (who, when, why) is kept on the release.
+
+## Champion and challenger (MF-060)
+
+Each release has a role, `champion` (default) or `challenger`. When it
+deploys, MLOPs records it in that role's slot for the environment and
+model, with the release ID, model version, image digest, and deployment,
+and moves the registry alias (`champion`/`challenger` in production,
+`staging-champion`/`staging-challenger` in staging). The release it
+replaces is marked `superseded`. A production champion must already be the
+registry `champion`, so it has passed the quality gates.
+
+`GET /api/v1/release-slots` (and the dashboard's **Releases** page) shows
+both versions with their deployment status and what each alias resolves
+to.
