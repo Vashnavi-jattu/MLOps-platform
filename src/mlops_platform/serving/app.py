@@ -30,6 +30,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, create_model
 
 from mlops_platform import __version__
 from mlops_platform.errors import MLOPsError
+from mlops_platform.serving.aggregates import InputAggregates
 from mlops_platform.serving.metrics import ServiceMetrics
 from mlops_platform.serving.metrics import install as install_metrics
 from mlops_platform.serving.model_loader import (
@@ -108,6 +109,7 @@ class ServiceState:
 
     def __init__(self) -> None:
         self.model: LoadedModel | None = None
+        self.aggregates: InputAggregates | None = None
         self.load_error: str | None = None
         self.request_model: type[BaseModel] | None = None
 
@@ -130,6 +132,8 @@ def create_app(loader: Callable[[], LoadedModel] | None = None) -> FastAPI:
             state.model = (loader or default_loader)()
             state.request_model = _request_model(state.model)
             metrics.model_loaded(state.model.name, state.model.version)
+            if state.model.reference is not None:
+                state.aggregates = InputAggregates(state.model.reference)
             logger.info("Model loaded")
         except MLOPsError as exc:
             # Stay up so /health and /ready can report the problem.
@@ -168,6 +172,26 @@ def create_app(loader: Callable[[], LoadedModel] | None = None) -> FastAPI:
                 503, "not_ready", state.load_error or "The model is still loading."
             )
         return {"status": "ready", "model_version": state.model.version}
+
+    @app.get(
+        "/monitoring/aggregates",
+        responses={404: {"description": "No training reference"}},
+    )
+    def aggregates(window_hours: int = 1) -> Any:
+        """Bin counts of recent inputs and predictions (no raw values)."""
+        model = state.model
+        if model is None:
+            return _error(503, "not_ready", state.load_error or "No model loaded.")
+        if state.aggregates is None:
+            return _error(
+                404,
+                "no_reference",
+                "This model version has no training reference for drift monitoring.",
+            )
+        snapshot = state.aggregates.snapshot(window_hours)
+        snapshot["model_name"] = model.name
+        snapshot["model_version"] = model.version
+        return snapshot
 
     @app.get("/metadata", responses={503: {"description": "Model not loaded"}})
     def metadata() -> Any:
@@ -225,6 +249,16 @@ def create_app(loader: Callable[[], LoadedModel] | None = None) -> FastAPI:
         # other requests are not blocked while it works.
         predicted = await run_in_threadpool(model.predict, records)
         metrics.predictions.labels(model_version=model.version).inc(len(records))
+        if state.aggregates is not None:
+            probabilities = [p["probability"] for p in predicted]
+            for bins in state.aggregates.observe(records, probabilities):
+                for feature, index in bins.items():
+                    label = "unseen" if index is None else str(index)
+                    metrics.feature_bins.labels(feature=feature, bin=label).inc()
+            for probability in probabilities:
+                if probability is not None:
+                    bin_ = state.aggregates.prediction_bin(probability)
+                    metrics.prediction_bins.labels(bin=str(bin_)).inc()
         return PredictResponse(
             predictions=[Prediction(**p) for p in predicted],
             model_name=model.name,

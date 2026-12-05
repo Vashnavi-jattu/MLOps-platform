@@ -78,6 +78,20 @@ class ServiceMetrics:
             ["model_name", "model_version"],
             registry=self.registry,
         )
+        # Drift monitoring counts (MF-067): bins come from the training
+        # reference (at most 10 per feature), never from raw values.
+        self.feature_bins = Counter(
+            "mlops_inference_feature_bin_total",
+            "Inputs per feature bin of the training reference.",
+            ["feature", "bin"],
+            registry=self.registry,
+        )
+        self.prediction_bins = Counter(
+            "mlops_inference_prediction_bin_total",
+            "Predicted probabilities per 0.1-wide bin.",
+            ["bin"],
+            registry=self.registry,
+        )
         self.model_ready = Gauge(
             "mlops_inference_model_ready",
             "1 when the model is loaded and predictions can be served.",

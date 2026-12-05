@@ -8,6 +8,7 @@ version number; the service keeps serving that pinned version even if the
 alias moves later, and reports it in ``/metadata``.
 """
 
+import json
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -20,6 +21,7 @@ import pandas as pd
 from mlflow.exceptions import MlflowException
 from mlflow.models import get_model_info
 
+from mlops_platform.drift import REFERENCE_ARTIFACT
 from mlops_platform.errors import ConfigurationError, MLOPsError
 from mlops_platform.registry import get_model_version, resolve_alias
 
@@ -83,6 +85,8 @@ class LoadedModel:
     inputs: list[InputColumn]
     model: Any
     supports_probability: bool
+    # Training reference distributions (MF-066); None for older runs.
+    reference: dict[str, Any] | None = None
     loaded_at: str = field(
         default_factory=lambda: (
             datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
@@ -164,7 +168,23 @@ def load_registered_model(tracking_uri: str, reference: ModelReference) -> Loade
         inputs=inputs,
         model=model,
         supports_probability=hasattr(model, "predict_proba"),
+        reference=_load_reference(details.source_run_id),
     )
+
+
+def _load_reference(run_id: str) -> dict[str, Any] | None:
+    """The run's monitoring reference, or None if it predates MF-066."""
+    if not run_id:
+        return None
+    try:
+        path = mlflow.artifacts.download_artifacts(
+            run_id=run_id, artifact_path=REFERENCE_ARTIFACT
+        )
+        with open(path, encoding="utf-8") as handle:
+            data: dict[str, Any] = json.load(handle)
+            return data
+    except (MlflowException, OSError, ValueError):
+        return None
 
 
 def _plain(value: Any) -> Any:
