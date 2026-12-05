@@ -23,11 +23,15 @@ from uuid import uuid4
 from mlops_platform.auth import PermissionDeniedError, Principal
 from mlops_platform.deployments import DeploymentService
 from mlops_platform.errors import LifecycleError, NotFoundError
-from mlops_platform.registry import get_model_version
+from mlops_platform.registry import get_model_version, resolve_alias, set_alias
 from mlops_platform.store import PlatformStore, utc_now
 
 Environment = Literal["staging", "production"]
-ReleaseState = Literal["pending_approval", "approved", "rejected", "deployed", "failed"]
+ReleaseState = Literal[
+    "pending_approval", "approved", "rejected", "deployed", "failed", "superseded"
+]
+Role = Literal["champion", "challenger"]
+ROLES: tuple[Role, ...] = ("champion", "challenger")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS releases (
@@ -49,6 +53,21 @@ CREATE TABLE IF NOT EXISTS releases (
     decision_reason TEXT,
     deployment_id TEXT,
     history TEXT NOT NULL DEFAULT '[]'
+);
+-- Which release currently serves each role, per environment and model
+-- (MF-060). Rows are replaced as releases deploy; the releases keep history.
+CREATE TABLE IF NOT EXISTS release_slots (
+    environment TEXT NOT NULL,
+    model_name TEXT NOT NULL,
+    role TEXT NOT NULL,
+    release_id TEXT NOT NULL,
+    model_version TEXT NOT NULL,
+    image_digest TEXT NOT NULL,
+    deployment_id TEXT NOT NULL,
+    registry_alias TEXT NOT NULL,
+    previous_release_id TEXT,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (environment, model_name, role)
 );
 """
 
@@ -73,6 +92,28 @@ class Release:
     decision_reason: str | None
     deployment_id: str | None
     history: list[dict[str, Any]]
+    role: str = "champion"
+
+
+@dataclass(frozen=True)
+class ReleaseSlot:
+    """The release serving one role (champion or challenger)."""
+
+    environment: str
+    model_name: str
+    role: str
+    release_id: str
+    model_version: str
+    image_digest: str
+    deployment_id: str
+    registry_alias: str
+    previous_release_id: str | None
+    updated_at: str
+
+
+def registry_alias(environment: str, role: str) -> str:
+    """Production uses champion/challenger; other environments are prefixed."""
+    return role if environment == "production" else f"{environment}-{role}"
 
 
 class ReleaseService:
@@ -89,6 +130,12 @@ class ReleaseService:
         self.image = image
         with store._tx() as db:
             db.executescript(SCHEMA)
+            columns = {row[1] for row in db.execute("PRAGMA table_info(releases)")}
+            if "role" not in columns:  # added in MF-060
+                db.execute(
+                    "ALTER TABLE releases ADD COLUMN role TEXT NOT NULL "
+                    "DEFAULT 'champion'"
+                )
 
     # -------------------------------------------------------------- reads
 
@@ -101,7 +148,7 @@ class ReleaseService:
             raise NotFoundError(f"Release '{release_id}' was not found.")
         return _release(row)
 
-    def list(self) -> list[Release]:
+    def list_releases(self) -> list[Release]:
         with self.store._tx() as db:
             rows = db.execute(
                 "SELECT * FROM releases ORDER BY requested_at DESC"
@@ -118,9 +165,12 @@ class ReleaseService:
         environment: Environment,
         notes: str = "",
         image: str | None = None,
+        role: Role = "champion",
     ) -> Release:
         """Pin a registered version and the exact image digest for approval."""
         self._require(principal, "operator")
+        if role not in ROLES:
+            raise LifecycleError("A release role must be 'champion' or 'challenger'.")
         version = get_model_version(self.tracking_uri, model_name, model_version)
         if version.status != "READY":
             raise LifecycleError(f"{model_name} v{model_version} is not READY.")
@@ -133,8 +183,8 @@ class ReleaseService:
             db.execute(
                 "INSERT INTO releases (id, model_name, model_version, model_run_id, "
                 "environment, image, image_digest, image_ref, state, requested_by, "
-                "requested_at, notes, history) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending_approval', ?, ?, ?, ?)",
+                "requested_at, notes, history, role) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending_approval', ?, ?, ?, ?, ?)",
                 (
                     release_id,
                     model_name,
@@ -148,6 +198,7 @@ class ReleaseService:
                     now,
                     notes,
                     json.dumps(history),
+                    role,
                 ),
             )
         return self.get(release_id)
@@ -191,6 +242,7 @@ class ReleaseService:
                 f"Release '{release_id}' is {release.state}; only approved "
                 "releases can be deployed."
             )
+        alias = self.ensure_deployable(release)
         try:
             record = self.deployments.deploy(
                 release.model_name, release.model_version, image=release.image_ref
@@ -207,7 +259,91 @@ class ReleaseService:
             f"Deployment {record.id} is {record.status}.",
             deployment_id=record.id,
         )
+        if state == "deployed":
+            self._fill_slot(self.get(release_id), alias, principal.name)
         return self.get(release_id)
+
+    def ensure_deployable(self, release: Release) -> str:
+        """Check lifecycle rules before deploying; return the registry alias."""
+        if release.state != "approved":
+            raise LifecycleError(
+                f"Release '{release.id}' is {release.state}; only approved "
+                "releases can be deployed."
+            )
+        if release.role == "champion" and release.environment == "production":
+            # Production champions must have passed the quality gates, which
+            # is what moves the registry's champion alias (MF-024).
+            try:
+                current = resolve_alias(
+                    self.tracking_uri, release.model_name, "champion"
+                )
+            except NotFoundError:
+                current = None
+            if current is None or current.version != release.model_version:
+                raise LifecycleError(
+                    f"{release.model_name} v{release.model_version} is not the "
+                    "registry champion; promote it through the quality gates first."
+                )
+        return registry_alias(release.environment, release.role)
+
+    def slots(
+        self, environment: str | None = None, model_name: str | None = None
+    ) -> list[ReleaseSlot]:
+        """Current champion and challenger releases (MF-060)."""
+        query = "SELECT * FROM release_slots WHERE 1 = 1"
+        params: list[str] = []
+        if environment:
+            query += " AND environment = ?"
+            params.append(environment)
+        if model_name:
+            query += " AND model_name = ?"
+            params.append(model_name)
+        with self.store._tx() as db:
+            rows = db.execute(query + " ORDER BY environment, model_name, role", params)
+            return [ReleaseSlot(**dict(row)) for row in rows.fetchall()]
+
+    def _fill_slot(self, release: Release, alias: str, actor: str) -> None:
+        """Record the release in its role, move the alias, retire the old one."""
+        set_alias(
+            self.tracking_uri,
+            release.model_name,
+            alias,
+            release.model_version,
+            reason=f"release {release.id} deployed",
+        )
+        previous = [
+            slot
+            for slot in self.slots(release.environment, release.model_name)
+            if slot.role == release.role
+        ]
+        previous_id = previous[0].release_id if previous else None
+        with self.store._tx() as db:
+            db.execute(
+                "INSERT OR REPLACE INTO release_slots (environment, model_name, role, "
+                "release_id, model_version, image_digest, deployment_id, "
+                "registry_alias, previous_release_id, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    release.environment,
+                    release.model_name,
+                    release.role,
+                    release.id,
+                    release.model_version,
+                    release.image_digest,
+                    release.deployment_id,
+                    alias,
+                    previous_id,
+                    utc_now(),
+                ),
+            )
+        if previous_id and previous_id != release.id:
+            old = self.get(previous_id)
+            self._update(
+                old,
+                "superseded",
+                actor,
+                f"Replaced as {release.role} by release {release.id}.",
+            )
 
     # ------------------------------------------------------------ helpers
 

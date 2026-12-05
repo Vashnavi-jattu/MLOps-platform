@@ -63,6 +63,7 @@ from mlops_platform.registry import (
     list_model_versions,
     list_registered_models,
     register_run,
+    resolve_alias,
 )
 from mlops_platform.releases import ReleaseService
 from mlops_platform.store import ConflictError, PlatformStore, default_store_path
@@ -137,6 +138,7 @@ class CreateReleaseRequest(_Strict):
     model_name: str = Field(min_length=1)
     model_version: str = Field(min_length=1)
     environment: Literal["staging", "production"] = "production"
+    role: Literal["champion", "challenger"] = "champion"
     notes: str = Field(default="", max_length=2000)
 
 
@@ -501,7 +503,24 @@ def create_api(
 
     @router.get("/releases", tags=["releases"])
     def list_releases() -> list[dict[str, Any]]:
-        return [asdict(r) for r in releases.list()]
+        return [asdict(r) for r in releases.list_releases()]
+
+    @router.get("/release-slots", tags=["releases"])
+    def release_slots(
+        environment: str | None = None, model_name: str | None = None
+    ) -> list[dict[str, Any]]:
+        """Which immutable release serves as champion and challenger."""
+        result = []
+        for slot in releases.slots(environment, model_name):
+            entry = asdict(slot)
+            entry["deployment_status"] = deployments.refresh(slot.deployment_id).status
+            try:
+                version = resolve_alias(uri, slot.model_name, slot.registry_alias)
+                entry["alias_version"] = version.version
+            except NotFoundError:
+                entry["alias_version"] = None
+            result.append(entry)
+        return result
 
     @router.get("/releases/{release_id}", tags=["releases"])
     def get_release(release_id: str) -> dict[str, Any]:
@@ -515,6 +534,7 @@ def create_api(
             body.model_version,
             body.environment,
             body.notes,
+            role=body.role,
         )
         return asdict(release)
 
@@ -538,11 +558,7 @@ def create_api(
     def deploy_release(release_id: str, request: Request) -> Any:
         principal = request.state.actor
         release = releases.get(release_id)
-        if release.state != "approved":
-            raise LifecycleError(
-                f"Release '{release_id}' is {release.state}; only approved "
-                "releases can be deployed."
-            )
+        releases.ensure_deployable(release)
 
         def work() -> Any:
             return asdict(releases.deploy(principal, release_id))

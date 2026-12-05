@@ -14,6 +14,7 @@ const STATE_CLASS: Record<Release["state"], string> = {
   rejected: "badge badge-danger",
   deployed: "badge badge-success",
   failed: "badge badge-danger",
+  superseded: "badge",
 };
 
 function ReleaseState({ state }: { state: Release["state"] }) {
@@ -22,6 +23,7 @@ function ReleaseState({ state }: { state: Release["state"] }) {
 
 export default function ReleasesPage() {
   const releases = useApi(() => api.releases(), []);
+  const slots = useApi(() => api.releaseSlots(), []);
   const models = useApi(() => api.models(), []);
   const me = useApi(() => api.me(), []);
   const [modelName, setModelName] = useState("");
@@ -31,13 +33,14 @@ export default function ReleasesPage() {
   );
   const [version, setVersion] = useState("");
   const [environment, setEnvironment] = useState<Release["environment"]>("production");
+  const [role, setRole] = useState<Release["role"]>("champion");
   const [notes, setNotes] = useState("");
   const [reasons, setReasons] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const role = me.status === "success" ? me.data.role : undefined;
+  const userRole = me.status === "success" ? me.data.role : undefined;
   const user = me.status === "success" ? me.data.name : undefined;
 
   async function act(key: string, action: () => Promise<string>) {
@@ -47,6 +50,7 @@ export default function ReleasesPage() {
     try {
       setNotice(await action());
       releases.reload();
+      slots.reload();
     } catch (caught) {
       setError(caught instanceof ApiError ? caught : new ApiError("Request failed.", 0, "client_error"));
     } finally {
@@ -62,6 +66,7 @@ export default function ReleasesPage() {
         model_name: modelName,
         model_version: version,
         environment,
+        role,
         notes,
       });
       setNotes("");
@@ -86,7 +91,55 @@ export default function ReleasesPage() {
       ) : null}
       {error ? <ErrorState error={error} /> : null}
 
-      {role === "operator" || role === "admin" ? (
+      <section className="card">
+        <h2>Serving now</h2>
+        {slots.status === "success" && slots.data.length === 0 ? (
+          <p className="subtitle">No champion or challenger release has been deployed yet.</p>
+        ) : null}
+        {slots.status === "success" && slots.data.length > 0 ? (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Environment</th>
+                  <th>Model</th>
+                  <th>Role</th>
+                  <th>Version</th>
+                  <th>Registry alias</th>
+                  <th>Release</th>
+                  <th>Deployment</th>
+                  <th>Image digest</th>
+                </tr>
+              </thead>
+              <tbody>
+                {slots.data.map((slot) => (
+                  <tr key={`${slot.environment}-${slot.model_name}-${slot.role}`}>
+                    <td>{slot.environment}</td>
+                    <td>{slot.model_name}</td>
+                    <td>
+                      <span className={slot.role === "champion" ? "badge badge-success" : "badge badge-accent"}>
+                        {slot.role}
+                      </span>
+                    </td>
+                    <td>v{slot.model_version}</td>
+                    <td className="mono">
+                      {slot.registry_alias} → {slot.alias_version ? `v${slot.alias_version}` : "—"}
+                    </td>
+                    <td className="mono">{slot.release_id}</td>
+                    <td>
+                      <Link href={`/deployments/${slot.deployment_id}`}>{slot.deployment_id}</Link> (
+                      {slot.deployment_status})
+                    </td>
+                    <td className="mono">{shortId(slot.image_digest.replace("sha256:", ""), 12)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : null}
+      </section>
+
+      {userRole === "operator" || userRole === "admin" ? (
         <section className="card">
           <h2>Request a release</h2>
           <form className="form" style={{ maxWidth: "none" }} onSubmit={submit} aria-label="Request a release">
@@ -125,6 +178,13 @@ export default function ReleasesPage() {
                 </select>
               </label>
               <label>
+                Role
+                <select value={role} onChange={(e) => setRole(e.target.value as Release["role"])}>
+                  <option value="champion">champion</option>
+                  <option value="challenger">challenger</option>
+                </select>
+              </label>
+              <label>
                 Environment
                 <select
                   value={environment}
@@ -158,14 +218,14 @@ export default function ReleasesPage() {
       {releases.status === "success"
         ? releases.data.map((release) => {
             const canDecide =
-              role === "admin" && release.state === "pending_approval" && release.requested_by !== user;
+              userRole === "admin" && release.state === "pending_approval" && release.requested_by !== user;
             const canDeploy =
-              (role === "operator" || role === "admin") && release.state === "approved";
+              (userRole === "operator" || userRole === "admin") && release.state === "approved";
             return (
               <article key={release.id} className="card">
                 <div className="page-header" style={{ marginBottom: "0.75rem" }}>
                   <h2 style={{ margin: 0 }}>
-                    {release.model_name} v{release.model_version} → {release.environment}{" "}
+                    {release.model_name} v{release.model_version} → {release.environment} {release.role}{" "}
                     <ReleaseState state={release.state} />
                   </h2>
                   <span className="mono hint">{release.id}</span>

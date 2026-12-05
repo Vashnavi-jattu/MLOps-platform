@@ -150,3 +150,83 @@ def test_approved_release_deploys_the_pinned_image_and_records_history(setup):
 def test_unknown_model_version_cannot_be_released(setup):
     client, headers, _, _ = setup
     assert request_release(client, headers, version="99").status_code == 404
+
+
+# ------------------------------------------- champion and challenger (MF-060)
+
+
+def release_and_deploy(client, headers, version, role, environment="production"):
+    created = client.post(
+        "/api/v1/releases",
+        headers=headers["olivia"],
+        json={
+            "model_name": "test-churn",
+            "model_version": version,
+            "role": role,
+            "environment": environment,
+        },
+    ).json()
+    path = f"/api/v1/releases/{created['id']}"
+    client.post(f"{path}/approve", headers=headers["amir"], json={"reason": "ok"})
+    accepted = client.post(f"{path}/deploy", headers=headers["olivia"])
+    return created["id"], accepted
+
+
+def test_champion_and_challenger_slots_identify_both_versions(setup):
+    client, headers, _, result = setup
+    champion_id, _ = release_and_deploy(client, headers, "1", "champion")
+    challenger_id, _ = release_and_deploy(client, headers, "2", "challenger")
+
+    slots = client.get(
+        "/api/v1/release-slots",
+        headers=headers["vic"],
+        params={"environment": "production", "model_name": "test-churn"},
+    ).json()
+    by_role = {slot["role"]: slot for slot in slots}
+    assert by_role["champion"]["release_id"] == champion_id
+    assert by_role["challenger"]["release_id"] == challenger_id
+    assert (
+        by_role["champion"]["model_version"],
+        by_role["challenger"]["model_version"],
+    ) == ("1", "2")
+    assert by_role["champion"]["alias_version"] == "1"
+    assert by_role["challenger"]["alias_version"] == "2"
+    assert {s["deployment_status"] for s in slots} == {"healthy"}
+    assert by_role["champion"]["image_digest"].startswith("sha256:")
+    release = client.get(
+        f"/api/v1/releases/{challenger_id}", headers=headers["vic"]
+    ).json()
+    assert release["role"] == "challenger"
+    assert release["deployment_id"] == by_role["challenger"]["deployment_id"]
+
+
+def test_production_champion_must_be_the_registry_champion(setup):
+    client, headers, _, _ = setup
+    release_id, accepted = release_and_deploy(client, headers, "2", "champion")
+
+    assert accepted.status_code == 409
+    assert "registry champion" in accepted.json()["error"]["message"]
+    # Staging has no such rule and uses prefixed aliases.
+    staging_id, accepted = release_and_deploy(
+        client, headers, "2", "champion", "staging"
+    )
+    assert accepted.status_code == 202
+    slots = client.get(
+        "/api/v1/release-slots",
+        headers=headers["vic"],
+        params={"environment": "staging"},
+    ).json()
+    assert slots[0]["registry_alias"] == "staging-champion"
+    assert slots[0]["alias_version"] == "2"
+
+
+def test_new_challenger_supersedes_the_previous_one(setup):
+    client, headers, _, _ = setup
+    first, _ = release_and_deploy(client, headers, "2", "challenger")
+    second, _ = release_and_deploy(client, headers, "1", "challenger")
+
+    old = client.get(f"/api/v1/releases/{first}", headers=headers["vic"]).json()
+    assert old["state"] == "superseded"
+    assert old["history"][-1]["message"].endswith(f"release {second}.")
+    slot = client.get("/api/v1/release-slots", headers=headers["vic"]).json()[0]
+    assert (slot["release_id"], slot["previous_release_id"]) == (second, first)

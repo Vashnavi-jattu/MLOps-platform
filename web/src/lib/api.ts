@@ -148,7 +148,8 @@ export interface Release {
   image: string;
   image_digest: string;
   image_ref: string;
-  state: "pending_approval" | "approved" | "rejected" | "deployed" | "failed";
+  state: "pending_approval" | "approved" | "rejected" | "deployed" | "failed" | "superseded";
+  role: "champion" | "challenger";
   requested_by: string;
   requested_at: string;
   notes: string;
@@ -158,6 +159,21 @@ export interface Release {
   decision_reason: string | null;
   deployment_id: string | null;
   history: { state: string; actor: string; message: string; at: string }[];
+}
+
+export interface ReleaseSlot {
+  environment: string;
+  model_name: string;
+  role: "champion" | "challenger";
+  release_id: string;
+  model_version: string;
+  image_digest: string;
+  deployment_id: string;
+  registry_alias: string;
+  previous_release_id: string | null;
+  updated_at: string;
+  deployment_status: string;
+  alias_version: string | null;
 }
 
 export interface Health {
@@ -255,10 +271,12 @@ export const api = {
       body: JSON.stringify({ instances }),
     }),
   releases: () => request<Release[]>("/releases"),
+  releaseSlots: () => request<ReleaseSlot[]>("/release-slots"),
   requestRelease: (body: {
     model_name: string;
     model_version: string;
     environment: Release["environment"];
+    role: Release["role"];
     notes: string;
   }) => request<Release>("/releases", { method: "POST", body: JSON.stringify(body) }),
   decideRelease: (id: string, approve: boolean, reason: string) =>
