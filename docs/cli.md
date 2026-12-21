@@ -1,5 +1,7 @@
-# MLOPs command-line reference
+# MLOPs CLI guide
 
+This guide covers the workflow, exit codes, and quality gates. Every
+command and option is listed in the generated [CLI reference](reference/cli.md).
 Every command has `--help` with examples, for example `mlops train --help`.
 Results go to **stdout**. Structured JSON logs and error messages go to
 **stderr**, so `--output json` output can be piped straight into tools like

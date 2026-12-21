@@ -1,138 +1,149 @@
-# MLOPs Architecture
+# MLOPs architecture
 
-## Status and scope
+This describes the system as built in v1.0. Earlier drafts planned it in
+stages; the [design decisions](design-decisions.md) record why each choice
+was made, and the [product specification](product-specification.md) the
+scope.
 
-This document describes the intended architecture based on the [product specification](product-specification.md). The repository is in its planning and foundation stage; the components below are architectural plans, not claims that those services have been implemented.
-
-The design has two checkpoints:
-
-- **v0.1 local MVP:** Python CLI and shared core services manage a local ML lifecycle. MLflow tracks experiments and model versions; Docker Compose can provide persistent local services.
-- **Later full-stack releases:** a FastAPI control API and Next.js dashboard use the same core services. Kubernetes, monitoring, and Azure are introduced only after the local workflow works.
-
-## Logical architecture
+## Components
 
 ```mermaid
 flowchart TB
     subgraph Clients[User interfaces]
-        CLI[Typer CLI<br/>v0.1]
-        WEB[Next.js dashboard<br/>planned for v0.2]
+        CLI[Typer CLI<br/>mlops]
+        WEB[Next.js dashboard]
     end
 
-    API[FastAPI control API<br/>planned for v0.2]
+    API[Control API<br/>FastAPI, roles, audit log]
 
-    subgraph Core[Shared Python core package]
-        PROJECTS[Project and configuration service]
-        TRAIN[Training and evaluation service]
-        EXP[Experiment and model registry service]
-        DEPLOY[Deployment management service]
+    subgraph Core[Python core: mlops_platform]
+        PROJECTS[Projects and config]
+        TRAIN[Training and evaluation]
+        REG[Registry and quality gates]
+        REL[Releases, canaries, rollback]
+        DEP[Deployment adapters<br/>Docker and Kubernetes]
+        DRIFT[Drift checks]
     end
 
-    subgraph ML[ML lifecycle services]
-        MLFLOW[MLflow tracking and registry]
-        TRAINRUN[Training process<br/>scikit-learn pipeline]
-        INFER[Inference API<br/>separate FastAPI service]
+    subgraph Data[State]
+        MLFLOW[MLflow<br/>runs and registry]
+        PDB[(Platform DB<br/>SQLite or PostgreSQL)]
+        MDB[(MLflow DB<br/>PostgreSQL)]
+        OBJ[(Artifacts<br/>SeaweedFS S3 or Azure Blob)]
     end
 
-    subgraph Storage[Persistence]
-        DB[(PostgreSQL<br/>MLflow metadata; platform data later)]
-        OBJ[(Artifact storage<br/>S3-compatible store locally (SeaweedFS; see D-008); Azure Blob later)]
-        DATA[(Dataset files<br/>local for MVP)]
-    end
-
-    subgraph Runtime[Deployment runtime]
-        DOCKER[Docker / Docker Compose<br/>local MVP]
-        K8S[Kubernetes<br/>later release]
+    subgraph Runtime[Serving runtime]
+        INFER[Inference service<br/>FastAPI, one pinned model]
+        GATE[Canary gateway<br/>weighted routing]
+        PROM[Prometheus, Grafana, Alertmanager]
     end
 
     CLI --> Core
-    WEB -->|REST/JSON| API
+    WEB -->|REST, bearer token| API
     API --> Core
-    PROJECTS --> TRAIN
-    TRAIN --> TRAINRUN
     TRAIN --> MLFLOW
-    EXP <--> MLFLOW
-    TRAINRUN --> DATA
-    MLFLOW --> DB
+    REG <--> MLFLOW
+    REL --> DEP
+    REL --> PDB
+    PROJECTS --> PDB
+    DRIFT --> INFER
+    DRIFT --> PDB
+    MLFLOW --> MDB
     MLFLOW --> OBJ
-    DEPLOY --> MLFLOW
-    DEPLOY --> DOCKER
-    DEPLOY -.later.-> K8S
-    DOCKER --> INFER
-    K8S -.later.-> INFER
-    INFER -->|load registered pipeline| OBJ
+    DEP --> INFER
+    GATE --> INFER
+    INFER -->|load pinned version| MLFLOW
+    PROM -->|scrape| INFER
 ```
 
-The diagram shows the target logical shape. At v0.1, the CLI calls the shared Python core directly; the web app, control API, Kubernetes, and Azure storage are future components.
-
-## Component responsibilities
-
-| Component | Responsibility | Release |
+| Component | What it does | Code |
 | --- | --- | --- |
-| Typer CLI | Initializes/configures projects and invokes core lifecycle operations. It contains command parsing and user-facing output, not a second copy of business rules. | v0.1 |
-| Shared Python core | Owns configuration, project operations, training/evaluation orchestration, experiment/model operations, and deployment coordination. Reused by CLI and API. | v0.1 onward |
-| Training pipeline | Validates data, fits preprocessing only on training data, trains supported classifiers, evaluates on held-out data, and produces a serialized preprocessing/model pipeline. | v0.1 |
-| MLflow | Records runs, parameters, metrics, artifacts, and registered model versions. | v0.1 |
-| PostgreSQL | Stores MLflow metadata locally; later can also store MLOPs API entities through SQLAlchemy and Alembic. Keep the ownership of MLflow tables and MLOPs tables distinct. | v0.1 / later |
-| Artifact storage | Holds model and run artifacts. Use an S3-compatible store (SeaweedFS, see D-008) for local object storage when configured; use Azure Blob Storage for the cloud release. | v0.1 / later |
-| Inference API | Loads a selected registered pipeline, validates prediction requests, returns predictions, and exposes health information. Runs separately from the control API. | v0.1 |
-| Docker / Docker Compose | Packages inference and starts the local services needed for reproducible development. | v0.1 |
-| FastAPI control API | Exposes project, run, model, deployment, and prediction operations as REST/JSON. Delegates to shared core services. | v0.2 |
-| Next.js dashboard | Presents real data from the control API for projects, experiments, models, deployments, and predictions. | v0.2 |
-| Kubernetes | Runs and manages inference deployments with health probes, resources, and scaling controls. | Later release |
-| Prometheus / Grafana | Collects and displays operational metrics; model/data monitoring is added as its own verified capability. | Later release |
-| Terraform / Azure | Provisions cloud infrastructure and storage for a hosted deployment. | v1.0 target |
+| CLI | Every lifecycle action from a terminal, with JSON output and stable exit codes | `cli.py` |
+| Control API | The same actions over REST for the dashboard and automation; tokens, roles, audit log, async operations | `api/app.py`, `auth.py` |
+| Dashboard | Projects, experiments, models, deployments, releases, and drift through the API only | `web/` |
+| Core services | Configuration, dataset checks, training, registry, quality gates, releases, canaries, drift | `src/mlops_platform/` |
+| MLflow | Experiment runs, metrics, artifacts, and the model registry with aliases | `docker/mlflow` |
+| Platform database | Projects, operations, tokens, audit log, deployments, releases, canary runs, drift checks; versioned by Alembic | `database.py`, `store.py`, `migrations/` |
+| Inference service | Loads one registered version at start-up, validates payloads against its signature, predicts, exports metrics and input aggregates | `serving/` |
+| Canary gateway | Splits traffic between champion and challenger by weight | `canary.py`, `k8s/inference` |
+| Monitoring | Prometheus scrapes inference and cAdvisor; Grafana dashboards; alerts for errors, latency, and unavailable pods | `k8s/monitoring` |
 
-## Main boundaries
+## Boundaries
 
-1. **Frontend to backend:** the dashboard communicates only with the FastAPI control API using documented JSON contracts. It never connects directly to PostgreSQL, MLflow, object storage, or Kubernetes.
-2. **CLI and API to core:** both entry points call shared Python services. CLI and HTTP layers handle input/output and transport concerns; lifecycle rules live in the core.
-3. **Control plane to inference:** the control API/core manages deployments and model selection. The inference service handles prediction and health requests. They are separate processes and can be scaled or restarted independently.
-4. **Training to inference:** both use the same saved preprocessing/model pipeline. The serving service loads a registered model version and does not refit preprocessing.
-5. **Metadata to artifacts:** MLflow metadata and large artifacts have separate persistence roles. PostgreSQL stores run/registry metadata; object storage stores artifacts.
-6. **Local to cloud runtime:** Docker Compose supports the local MVP. Kubernetes and Azure are later runtime choices and must not be required to complete v0.1.
+1. **The dashboard talks only to the API.** It never reaches MLflow, the
+   databases, or Kubernetes directly.
+2. **The CLI and API share the core.** Both are thin; rules such as quality
+   gates and two-person release approval live in the core, so they hold no
+   matter which entry point is used.
+3. **Control plane and inference are separate processes.** The API starts,
+   pins, and stops inference services; inference handles only predictions
+   and health, so each scales and fails on its own.
+4. **Training and serving use the same pipeline.** The fitted
+   preprocessing and model are one MLflow model; serving never refits.
+5. **MLflow owns its schema; the platform owns its own.** They can share a
+   PostgreSQL server but use separate databases.
+6. **Raw inputs are not stored.** Inference keeps only binned counts for
+   drift checks, so prediction payloads never reach a database.
 
-## Key data flow
+## Data flows
 
 ### Train and register
 
-1. A user supplies a project configuration and dataset path through the CLI (and later through the API).
-2. The core validates configuration and dataset schema.
-3. The training pipeline splits the data, fits preprocessing and candidate models on training data, then evaluates on held-out data.
-4. The core records parameters, metrics, dataset fingerprint, and artifacts in MLflow.
-5. A user selects a successful run and registers its serialized pipeline as a model version.
+1. A user gives a project config (`mlops.yaml`) and dataset, through the
+   CLI or `POST /api/v1/projects` and `/runs`.
+2. The core validates the config and the dataset schema, splits the data
+   with a fixed seed, fits preprocessing on the training split only, and
+   trains each configured model.
+3. Each run logs parameters, metrics, the dataset fingerprint, the code
+   version, a dependency snapshot, evaluation plots, and the reference
+   distributions for drift.
+4. A user registers the best run as a model version and promotes it. The
+   quality gates compare it with the current champion before the alias
+   moves.
 
-### Deploy and predict
+### Release and serve
 
-1. The user selects a registered model version for deployment.
-2. The deployment service starts an inference container with that model version and its configuration.
-3. The inference service loads the saved pipeline and exposes health and prediction endpoints.
-4. A prediction request is validated, passed through the saved preprocessing/model pipeline, and returned as JSON.
-5. Deployment and inference outcomes are recorded or exposed for inspection; richer monitoring is added in later releases.
+1. An operator requests a release of a version; the image is pinned by
+   digest. Another admin approves it.
+2. The deployment adapter starts the inference service (a Docker container
+   or a Kubernetes Deployment with probes, limits, and autoscaling).
+3. A challenger receives a share of traffic through the canary gateway.
+   The progressive rollout raises the share in steps and checks error rate
+   and latency at each step, rolling back on its own if a gate fails.
+4. Prometheus records request, error, latency, and per-version metrics;
+   drift checks compare the binned inputs with the training reference.
 
-## Interfaces and contracts
+## Where it runs
 
-- **Configuration:** YAML validated by Pydantic. It identifies the project, dataset, target, split/seed, model settings, and tracking configuration. Exact fields are defined in MF-003 before implementation.
-- **Core service interfaces:** typed Python inputs and results for project configuration, training runs, model versions, deployment requests, and prediction metadata. The CLI and API should call these interfaces rather than MLflow directly for lifecycle operations.
-- **Control API:** REST/JSON with Pydantic request/response schemas and generated OpenAPI documentation. Define exact routes and error shapes in MF-003/API contract work.
-- **Inference API:** JSON request/response schema tied to the selected model's expected feature names and types; invalid payloads return actionable client errors.
-- **Persistence:** Alembic migrations version MLOPs-owned relational schema when it is introduced. MLflow owns its tracking/registry schema.
+| Piece | Laptop | Azure |
+| --- | --- | --- |
+| CLI, training | Host Python or the training image | GitHub Actions or a workstation |
+| API | `mlops api` or the API image | AKS, behind HTTPS ingress |
+| Dashboard | `npm run dev` | App Service |
+| MLflow | Docker Compose | AKS, cluster-internal |
+| Databases | Compose PostgreSQL; SQLite for the platform by default | Azure Database for PostgreSQL, private |
+| Artifacts | SeaweedFS (S3) | Blob Storage, private endpoint |
+| Inference | Docker or kind | AKS with autoscaling |
+| Secrets | Ignored local files | Key Vault through the CSI driver and workload identity |
 
-## Initial deployment topology
+Azure details are in [Azure architecture](azure-architecture.md) and
+[Azure deployment](azure-deployment.md); security controls in
+[security](security.md).
 
-For v0.1, keep the topology small:
+## Interfaces
 
-- The CLI and Python core run in the developer environment or a local application container.
-- The training process runs locally or in a container and logs to MLflow.
-- Docker Compose starts MLflow, PostgreSQL, SeaweedFS (S3), and the inference container as required by the selected local setup.
-- Dataset files remain local and are referenced through configuration; document dataset source, license, and fingerprint.
+- **Configuration:** `mlops.yaml`, validated by Pydantic; fields in the
+  [contracts](api-contract.md).
+- **CLI:** [reference](reference/cli.md), generated from the code.
+- **Control API:** [reference](reference/api.md) and
+  [`openapi.json`](reference/openapi.json), generated from the code.
+- **Inference API:** `POST /predict`, `GET /health`, `/ready`,
+  `/metadata`, `/monitoring/aggregates`, and `/metrics`; the request schema comes from the model's
+  signature.
 
-The exact Compose services and startup commands belong in the deployment documentation when implemented. Persistent background workers such as Redis and RQ are deferred until a real long-running API operation needs asynchronous execution.
+## Decisions still open
 
-## Decisions and deferred questions
-
-- Start with a modular Python application and separate inference process; avoid splitting every core capability into a microservice.
-- Use MLflow for experiment tracking and model registry rather than implementing a competing registry.
-- Keep the CLI useful before the web application exists.
-- Define exact configuration keys, API resources, and core data structures in MF-003.
-- Revisit whether the control API needs a durable job queue after training/deployment operations are implemented and measured.
-- Confirm model artifact access and deployment credentials for local and Azure environments before cloud implementation.
+- The API runs background work in a thread pool. A durable queue would
+  survive restarts mid-training; it has not been needed at this scale.
+- The inference service is public in the demo. A deployment that needs
+  private inference should add a token or gateway in front.

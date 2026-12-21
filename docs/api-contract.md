@@ -2,7 +2,11 @@
 
 ## Status
 
-This is the initial contract draft for MF-003, based on the [product specification](product-specification.md) and [architecture](architecture.md). The `mlops.yaml` schema, `init`, `config validate`, `data validate`, `train`, `runs list/show`, and `models list/show/register/promote` are implemented (MF-006 to MF-030; see `docs/cli.md`). `serve`, `deploy`, `deployments status/stop`, `predict`, and `api` are implemented in MF-031 to MF-036. The REST routes below are implemented by `mlops_platform.api.app` (live OpenAPI at `/docs`); differences from this draft are listed under "Implemented API notes". REST endpoints and other future interfaces remain planned, not guarantees of current behavior. Refine contracts with a design decision before changing them after implementation begins.
+This began as the MF-003 contract draft. Everything in it is now
+implemented; where the code differs from the draft, "Implemented API notes"
+says how. The generated [REST API reference](reference/api.md) and
+[`openapi.json`](reference/openapi.json) are the source of truth for routes,
+and the [CLI reference](reference/cli.md) for commands.
 
 ## Naming
 
