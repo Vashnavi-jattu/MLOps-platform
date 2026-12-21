@@ -202,3 +202,21 @@ def test_backup_and_restore_keep_records_and_schema(store):
 
         store_module._databases.pop(url).dispose()
         run("dropdb", "-U", "postgres", "--force", target)
+
+
+def test_password_file_is_merged_into_the_url(tmp_path, monkeypatch):
+    from mlops_platform.store import database_url_from_env
+
+    secret = tmp_path / "postgres-password"
+    secret.write_text("s3cr/t@pw\n")
+    monkeypatch.setenv(
+        "MLOPS_DATABASE_URL",
+        "postgresql+psycopg://mlopsadmin@db.internal:5432/platform",
+    )
+    monkeypatch.setenv("MLOPS_DATABASE_PASSWORD_FILE", str(secret))
+    url = database_url_from_env()
+    assert (
+        url == "postgresql+psycopg://mlopsadmin:s3cr%2Ft%40pw@db.internal:5432/platform"
+    )
+    monkeypatch.delenv("MLOPS_DATABASE_PASSWORD_FILE")
+    assert database_url_from_env().endswith("@db.internal:5432/platform")

@@ -10,7 +10,6 @@ output "workload_client_id" {
   description = "Client ID of the identity used by MLflow and the control API pods."
   value       = module.aks.workload_client_id
 }
-output "ingress_ip" { value = module.aks.ingress_ip }
 output "dashboard_name" { value = module.web.name }
 output "dashboard_url" { value = module.web.url }
 output "github_client_id" {

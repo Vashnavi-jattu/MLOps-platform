@@ -6,9 +6,9 @@ name: Infrastructure CI
 on:
   push:
     branches: [main]
-    paths: ["infra/**", ".github/workflows/infra-ci.yml"]
+    paths: ["infra/**", "k8s/**", "scripts/render_azure_manifests.py", ".github/workflows/infra-ci.yml"]
   pull_request:
-    paths: ["infra/**", ".github/workflows/infra-ci.yml"]
+    paths: ["infra/**", "k8s/**", "scripts/render_azure_manifests.py", ".github/workflows/infra-ci.yml"]
   workflow_dispatch:
 
 permissions:
@@ -25,6 +25,14 @@ jobs:
 
       - name: Validate and test
         run: make azure-test
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Render and validate the AKS manifests
+        run: make azure-k8s-check PYTHON=python
 
       - name: Scan for misconfigurations
         uses: aquasecurity/trivy-action@v0.36.0

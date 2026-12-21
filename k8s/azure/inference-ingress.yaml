@@ -1,0 +1,21 @@
+# Public HTTPS for predictions (MF-072): https://inference.${DOMAIN}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: mlops-inference
+  namespace: mlops
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt
+spec:
+  ingressClassName: webapprouting.kubernetes.azure.com
+  tls:
+    - hosts: ["inference.${DOMAIN}"]
+      secretName: inference-tls
+  rules:
+    - host: inference.${DOMAIN}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service: {name: mlops-inference, port: {number: 80}}

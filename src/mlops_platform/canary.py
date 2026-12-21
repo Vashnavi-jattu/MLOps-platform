@@ -250,10 +250,7 @@ class CanaryGateway:
         }
 
     def _kubectl(self, *args: str, stdin: str | None = None) -> str:
-        command = [
-            "kubectl", "--context", self.settings.context,
-            "-n", self.settings.namespace, *args,
-        ]  # fmt: skip
+        command = [*self.settings.kubectl_base(), *args]
         completed = subprocess.run(
             command,
             input=stdin,

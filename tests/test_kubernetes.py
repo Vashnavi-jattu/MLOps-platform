@@ -167,3 +167,14 @@ def test_wrong_image_digest_is_a_failure(backend):
 def test_missing_deployment_is_not_running(backend):
     kube, _ = backend
     assert kube.is_running("mlops-gone") is False
+
+
+def test_in_cluster_mode_uses_service_urls_and_no_context(monkeypatch):
+    kube = KubernetesBackend(
+        KubernetesSettings(context="", kind_cluster="", endpoint_mode="service")
+    )
+    fake = FakeKubectl()
+    monkeypatch.setattr(kube, "_kubectl", fake)
+    started = kube.start(DeploymentSpec("abc", "churn", "1", 0, REGISTRY_IMAGE))
+    assert started.endpoint == "http://mlops-abc.mlops.svc.cluster.local"
+    assert kube.settings.kubectl_base() == ["kubectl", "-n", "mlops"]

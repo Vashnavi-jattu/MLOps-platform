@@ -106,3 +106,67 @@ containers. Restore a server with
 
 Not yet verified: workload-identity sign-in to a real storage account and
 a real point-in-time restore, which need the Azure subscription.
+
+## Platform and inference on AKS (MF-072)
+
+[`k8s/azure`](../k8s/azure) is a kustomize overlay with placeholders such as
+`${ACR}` that are filled from the Terraform outputs, so account details never
+go into Git:
+
+- **mlops-system namespace** (restricted Pod Security): MLflow (artifacts in
+  Blob Storage through its workload identity, metadata in the `mlflow`
+  database) and the control API (`mlops-api` image, platform records in the
+  `platform` database). Both read the PostgreSQL password from Key Vault
+  through the Secrets Store CSI driver as a mounted file; it never appears
+  in a manifest, an environment variable, or a process argument.
+- **mlops namespace**: the inference Deployment, Service, and HPA from
+  `k8s/inference`, with the serving image pulled from ACR **by digest** and
+  MLflow at its in-cluster address.
+- **Ingress**: AKS's managed NGINX (application routing add-on) with
+  Let's Encrypt certificates from cert-manager: `https://api.<domain>` for
+  the control API and `https://inference.<domain>` for predictions.
+- **Least privilege**: the control API's service account can manage
+  inference Deployments and Services in `mlops` only (it creates them with
+  the Kubernetes adapter in in-cluster mode, with service URLs); network
+  policies let only the ingress reach the API and only the API and
+  inference pods reach MLflow.
+
+```bash
+make azure-push                         # build and push images; prints digests
+make azure-render DOMAIN=example.com ACME_EMAIL=you@example.com \
+  SERVING_DIGEST=sha256:... API_DIGEST=sha256:... MLFLOW_DIGEST=sha256:...
+make azure-deploy                       # cert-manager, then the overlay
+python scripts/smoke_test.py https://inference.example.com --model iranian-churn-classifier --version 1
+```
+
+Point `api.<domain>` and `inference.<domain>` at the ingress address
+(`kubectl get svc -n app-routing-system`). Without a domain, a wildcard DNS
+service such as `<ip>.nip.io` works for a demo.
+
+**Verified locally:** the overlay renders from example outputs and all 23
+built-in resources pass `kubeconform` (`make azure-k8s-check`, also in
+Infrastructure CI); the API image starts, includes a checksum-verified
+kubectl, and rejects unauthenticated writes; the adapter's in-cluster mode
+is unit-tested. **Not yet verified:** the deployment on a real AKS cluster.
+
+## Hosted dashboard and public read-only demo (MF-074)
+
+The dashboard is a standalone Next.js build on App Service (HTTPS only,
+security headers including HSTS and frame denial). Its API address is built
+in:
+
+```bash
+make web-package API_URL=https://api.example.com/api/v1
+az webapp deploy --resource-group rg-mlops --name <dashboard_name> \
+  --src-path web/dashboard.zip --type zip
+```
+
+The control API runs with `MLOPS_PUBLIC_READ=true`, so anyone can browse
+projects, runs, models, deployments, releases, and drift without signing
+in, while every change needs an operator token
+(`mlops auth create-token NAME --role operator`, run with the
+`MLOPS_DATABASE_URL` of the hosted database). CORS allows only the
+dashboard's address.
+
+**Verified locally:** the standalone build serves pages with the security
+headers. **Not yet verified:** the App Service deployment and certificates.

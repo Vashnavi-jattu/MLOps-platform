@@ -1,7 +1,7 @@
 # Use the Python interpreter from the active virtual environment.
 PYTHON ?= python
 
-.PHONY: install data services-up services-down services-logs services-check services-verify docker-train-lock docker-train-build docker-train docker-train-test serving-build serving-test e2e-test kind-up kind-down kind-sample k8s-deploy k8s-test k8s-probe-test k8s-config-test k8s-recovery-test monitoring-up k8s-hpa load-test alert-test autoscale-report canary-split-test canary-test canary-rollback-test drift-test load-test-cluster azure-validate azure-test azure-plan azure-stop azure-start db-test blob-test lint format-check typecheck test check
+.PHONY: install data services-up services-down services-logs services-check services-verify docker-train-lock docker-train-build docker-train docker-train-test serving-build serving-test e2e-test kind-up kind-down kind-sample k8s-deploy k8s-test k8s-probe-test k8s-config-test k8s-recovery-test monitoring-up k8s-hpa load-test alert-test autoscale-report canary-split-test canary-test canary-rollback-test drift-test load-test-cluster azure-validate azure-test azure-plan azure-stop azure-start db-test blob-test api-build azure-k8s-check azure-push azure-render azure-deploy web-package lint format-check typecheck test check
 
 install:
 	$(PYTHON) -m pip install -e ".[dev]"
@@ -208,6 +208,55 @@ blob-test:
 	docker compose --profile azure-local up -d --wait mlflow-azure
 	MLFLOW_TRACKING_URI=http://localhost:5003 $(PYTHON) scripts/verify_tracking_persistence.py check
 	docker compose --profile azure-local stop mlflow-azure azurite
+
+# ------------------------------------------------- AKS and dashboard (MF-072, MF-074)
+api-build:
+	docker build --load -f docker/api/Dockerfile --build-arg GIT_SHA=$$(git rev-parse HEAD) -t mlops-api:0.1.0 .
+
+KUBECONFORM = docker run --rm -v "$(CURDIR)/k8s/azure/rendered-check:/m:ro" ghcr.io/yannh/kubeconform:v0.8.0
+ZERO_DIGEST = sha256:0000000000000000000000000000000000000000000000000000000000000000
+
+# Render the AKS overlay with example values and validate every manifest.
+azure-k8s-check:
+	$(PYTHON) scripts/render_azure_manifests.py --domain demo.example.com --acme-email ops@example.com \
+	  --serving-digest $(ZERO_DIGEST) --api-digest $(ZERO_DIGEST) --mlflow-digest $(ZERO_DIGEST) \
+	  --terraform-outputs k8s/azure/example-outputs.json --out k8s/azure/rendered-check
+	kubectl kustomize k8s/azure/rendered-check/azure > k8s/azure/rendered-check/all.yaml
+	$(KUBECONFORM) -strict -summary -ignore-missing-schemas -kubernetes-version 1.33.0 /m/all.yaml
+
+# The steps below need `az login` and an applied Terraform (docs/azure-deployment.md).
+ACR = $$(cd infra/azure && terraform output -raw registry_login_server)
+
+# Build and push the four images (linux/amd64 for AKS); prints their digests.
+azure-push:
+	az acr login --name $(ACR)
+	for image in serving:docker/serving/Dockerfile:. api:docker/api/Dockerfile:. trainer:docker/training/Dockerfile:. mlflow:docker/mlflow/Dockerfile:docker/mlflow; do \
+	  name=$${image%%:*}; rest=$${image#*:}; file=$${rest%%:*}; ctx=$${rest#*:}; \
+	  docker buildx build --platform linux/amd64 --push -f $$file -t $(ACR)/mlops-$$name:$$(git rev-parse --short HEAD) \
+	    --build-arg GIT_SHA=$$(git rev-parse HEAD) --metadata-file /tmp/mlops-$$name.json $$ctx || exit 1; \
+	  echo "$$name $$(python3 -c "import json; print(json.load(open('/tmp/mlops-$$name.json'))['containerimage.digest'])")"; \
+	done
+
+# DOMAIN, ACME_EMAIL, and the three digests from azure-push are required.
+azure-render:
+	$(PYTHON) scripts/render_azure_manifests.py --domain $(DOMAIN) --acme-email $(ACME_EMAIL) \
+	  --serving-digest $(SERVING_DIGEST) --api-digest $(API_DIGEST) --mlflow-digest $(MLFLOW_DIGEST)
+
+CERT_MANAGER = https://github.com/cert-manager/cert-manager/releases/download/v1.22.0/cert-manager.yaml
+azure-deploy:
+	az aks get-credentials --resource-group $(AZURE_RG) --name aks-mlops --overwrite-existing
+	kubectl apply -f $(CERT_MANAGER)
+	kubectl -n cert-manager rollout status deploy/cert-manager-webhook --timeout=300s
+	kubectl apply -k k8s/azure/rendered/azure
+	kubectl -n mlops-system rollout status deploy/mlflow --timeout=600s
+	kubectl -n mlops-system rollout status deploy/mlops-api --timeout=300s
+	kubectl -n mlops rollout status deploy/mlops-inference --timeout=600s
+
+# Standalone Next.js build zipped for App Service (MF-074); API_URL is baked in.
+web-package:
+	cd web && npm ci && NEXT_PUBLIC_API_URL=$(API_URL) npm run build
+	cd web/.next/standalone && cp -R ../static .next/static && cp -R ../../public public && zip -qr ../../dashboard.zip .
+	@echo "Deploy with: az webapp deploy --resource-group $(AZURE_RG) --name <dashboard_name> --src-path web/dashboard.zip --type zip"
 
 lint:
 	$(PYTHON) -m ruff check .

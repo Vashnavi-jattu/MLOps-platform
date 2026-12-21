@@ -6,24 +6,9 @@ resource "azurerm_user_assigned_identity" "cluster" {
   tags                = var.tags
 }
 
-# The cluster identity only joins its own subnet and uses the ingress IP.
+# The cluster identity only joins its own subnet.
 resource "azurerm_role_assignment" "cluster_subnet" {
   scope                = var.subnet_id
-  role_definition_name = "Network Contributor"
-  principal_id         = azurerm_user_assigned_identity.cluster.principal_id
-}
-
-resource "azurerm_public_ip" "ingress" {
-  name                = "pip-${var.name}-ingress"
-  resource_group_name = var.resource_group_name
-  location            = var.location
-  allocation_method   = "Static"
-  sku                 = "Standard"
-  tags                = var.tags
-}
-
-resource "azurerm_role_assignment" "cluster_ip" {
-  scope                = azurerm_public_ip.ingress.id
   role_definition_name = "Network Contributor"
   principal_id         = azurerm_user_assigned_identity.cluster.principal_id
 }
@@ -74,6 +59,13 @@ resource "azurerm_kubernetes_cluster" "main" {
 
   api_server_access_profile {
     authorized_ip_ranges = var.operator_ip_ranges
+  }
+
+  # Managed NGINX ingress (application routing add-on); it creates the one
+  # public load balancer. The community ingress-nginx project is retired.
+  web_app_routing {
+    dns_zone_ids             = []
+    default_nginx_controller = "External"
   }
 
   key_vault_secrets_provider {

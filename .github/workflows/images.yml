@@ -37,6 +37,8 @@ jobs:
             dockerfile: docker/serving/Dockerfile
           - image: mlops-trainer
             dockerfile: docker/training/Dockerfile
+          - image: mlops-api
+            dockerfile: docker/api/Dockerfile
     steps:
       - name: Check out repository
         uses: actions/checkout@v7

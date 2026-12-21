@@ -1,0 +1,25 @@
+# AKS overlay (MF-072 to MF-074). Do not apply this directory directly:
+# `make azure-render` fills the ${...} values from Terraform outputs into
+# k8s/azure/rendered/, which `make azure-deploy` applies.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../inference
+  - platform.yaml
+  - inference-ingress.yaml
+images:
+  # The serving image from ACR, pinned by digest.
+  - name: mlops-serving
+    newName: ${ACR}/mlops-serving
+    digest: ${SERVING_DIGEST}
+patches:
+  - target: {kind: ConfigMap, name: mlops-inference}
+    patch: |-
+      - op: replace
+        path: /data/MLOPS_TRACKING_URI
+        value: http://mlflow.mlops-system.svc.cluster.local:5000
+  - target: {kind: Deployment, name: mlops-inference}
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/imagePullPolicy
+        value: IfNotPresent

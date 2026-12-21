@@ -59,6 +59,15 @@ class KubernetesSettings:
     host_port_offset: int = 8100 - 30100
     replicas: int = 2
     progress_deadline_seconds: int = 120
+    # "nodeport": endpoints on localhost through kind's published ports.
+    # "service": cluster-internal Service URLs, for callers inside the
+    # cluster such as the control API on AKS (MF-072).
+    endpoint_mode: str = "nodeport"
+
+    def kubectl_base(self) -> list[str]:
+        """kubectl with the context (omitted in-cluster) and namespace."""
+        context = ["--context", self.context] if self.context else []
+        return ["kubectl", *context, "-n", self.namespace]
 
     @classmethod
     def from_env(cls) -> "KubernetesSettings":
@@ -72,6 +81,9 @@ class KubernetesSettings:
             image=os.environ.get("MLOPS_SERVING_IMAGE", defaults.image),
             kind_cluster=os.environ.get("MLOPS_KIND_CLUSTER", defaults.kind_cluster),
             replicas=int(os.environ.get("MLOPS_KUBE_REPLICAS", defaults.replicas)),
+            endpoint_mode=os.environ.get(
+                "MLOPS_KUBE_ENDPOINT_MODE", defaults.endpoint_mode
+            ),
         )
 
 
@@ -101,6 +113,9 @@ class KubernetesBackend:
             ],
         }
         self._kubectl("apply", "-f", "-", stdin=json.dumps(manifest))
+        if self.settings.endpoint_mode == "service":
+            endpoint = f"http://{name}.{self.settings.namespace}.svc.cluster.local"
+            return StartedDeployment(name, endpoint)
         host_port = node_port + self.settings.host_port_offset
         return StartedDeployment(name, f"http://127.0.0.1:{host_port}")
 
@@ -426,14 +441,7 @@ class KubernetesBackend:
         return data
 
     def _kubectl(self, *args: str, stdin: str | None = None) -> str:
-        command = [
-            "kubectl",
-            "--context",
-            self.settings.context,
-            "-n",
-            self.settings.namespace,
-            *args,
-        ]
+        command = [*self.settings.kubectl_base(), *args]
         try:
             completed = subprocess.run(
                 command,

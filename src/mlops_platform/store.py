@@ -36,6 +36,23 @@ def utc_now(precise: bool = False) -> str:
     return datetime.now(UTC).isoformat(timespec=spec).replace("+00:00", "Z")
 
 
+def database_url_from_env() -> str | None:
+    """MLOPS_DATABASE_URL, with the password read from a file if given.
+
+    On AKS the Key Vault CSI driver mounts the PostgreSQL password as a file
+    (MLOPS_DATABASE_PASSWORD_FILE), so it never appears in a manifest or an
+    environment variable.
+    """
+    url = os.environ.get("MLOPS_DATABASE_URL")
+    password_file = os.environ.get("MLOPS_DATABASE_PASSWORD_FILE")
+    if not url or not password_file:
+        return url
+    from sqlalchemy.engine import make_url
+
+    password = Path(password_file).read_text(encoding="utf-8").strip()
+    return make_url(url).set(password=password).render_as_string(hide_password=False)
+
+
 def default_store_path() -> Path:
     home = Path(os.environ.get("MLOPS_HOME", Path.home() / ".mlops")).expanduser()
     return home / "platform.db"
@@ -81,7 +98,7 @@ class PlatformStore:
     """Platform records in PostgreSQL or SQLite (see module docstring)."""
 
     def __init__(self, path: str | Path | None = None, url: str | None = None) -> None:
-        database_url = url or (None if path else os.environ.get("MLOPS_DATABASE_URL"))
+        database_url = url or (None if path else database_url_from_env())
         if database_url:
             self.path: Path | None = None
             self.db = _shared_database(database_url)

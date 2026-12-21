@@ -1,0 +1,296 @@
+# Platform services on AKS (MF-072 to MF-074): MLflow and the control API in
+# the mlops-system namespace, reached at https://api.${DOMAIN} and (MLflow,
+# operators only) through `kubectl port-forward`.
+#
+# Secrets: the PostgreSQL password is mounted from Key Vault by the Secrets
+# Store CSI driver using the workload identity; it never appears in a
+# manifest or environment variable. Blob Storage is reached with the same
+# identity, without keys.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: mlops-system
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: mlflow
+  namespace: mlops-system
+  annotations:
+    azure.workload.identity/client-id: ${WORKLOAD_CLIENT_ID}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: mlops-api
+  namespace: mlops-system
+  annotations:
+    azure.workload.identity/client-id: ${WORKLOAD_CLIENT_ID}
+---
+apiVersion: secrets-store.csi.x-k8s.io/v1
+kind: SecretProviderClass
+metadata:
+  name: platform-secrets
+  namespace: mlops-system
+spec:
+  provider: azure
+  parameters:
+    clientID: ${WORKLOAD_CLIENT_ID}
+    keyvaultName: ${KEY_VAULT_NAME}
+    tenantId: ${TENANT_ID}
+    objects: |
+      array:
+        - |
+          objectName: postgres-password
+          objectType: secret
+---
+# The control API manages inference Deployments and Services (and the
+# canary gateway) in the mlops namespace only, and cannot read Secrets.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: mlops-api-deployer
+  namespace: mlops
+subjects:
+  - kind: ServiceAccount
+    name: mlops-api
+    namespace: mlops-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: mlops-deployer
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mlflow
+  namespace: mlops-system
+  labels: {app.kubernetes.io/name: mlflow}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: mlflow}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mlflow
+        azure.workload.identity/use: "true"
+    spec:
+      serviceAccountName: mlflow
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: mlflow
+          image: ${ACR}/mlops-mlflow@${MLFLOW_DIGEST}
+          command: ["/bin/sh", "-c"]
+          # The URI is passed in the environment, not as an argument, so the
+          # password does not show in the process list.
+          args:
+            - >-
+              export MLFLOW_BACKEND_STORE_URI="postgresql://mlopsadmin:$(cat /mnt/secrets/postgres-password)@${POSTGRES_HOST}:5432/mlflow?sslmode=require"
+              && python /opt/mlops/ensure_container.py mlflow-artifacts
+              && exec mlflow server --host 0.0.0.0 --port 5000
+              --serve-artifacts
+              --artifacts-destination wasbs://mlflow-artifacts@${STORAGE_ACCOUNT}.blob.core.windows.net/
+              --allowed-hosts "mlflow.mlops-system.svc.cluster.local:5000,mlflow.mlops-system.svc:5000,localhost:*,127.0.0.1:*"
+          env:
+            - {name: AZURE_STORAGE_ACCOUNT, value: "${STORAGE_ACCOUNT}"}
+            - {name: HOME, value: /tmp}
+          ports:
+            - {name: http, containerPort: 5000}
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 20
+            failureThreshold: 3
+          startupProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 5
+            failureThreshold: 36
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          resources:
+            requests: {cpu: 200m, memory: 512Mi}
+            limits: {cpu: "1", memory: 1Gi}
+          volumeMounts:
+            - {name: secrets, mountPath: /mnt/secrets, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: secrets
+          csi:
+            driver: secrets-store.csi.k8s.io
+            readOnly: true
+            volumeAttributes: {secretProviderClass: platform-secrets}
+        - name: tmp
+          emptyDir: {sizeLimit: 2Gi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mlflow
+  namespace: mlops-system
+spec:
+  selector: {app.kubernetes.io/name: mlflow}
+  ports:
+    - {name: http, port: 5000, targetPort: http}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mlops-api
+  namespace: mlops-system
+  labels: {app.kubernetes.io/name: mlops-api}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: mlops-api}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mlops-api
+        azure.workload.identity/use: "true"
+    spec:
+      serviceAccountName: mlops-api
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: api
+          image: ${ACR}/mlops-api@${API_DIGEST}
+          env:
+            - {name: MLOPS_DATABASE_URL, value: "postgresql+psycopg://mlopsadmin@${POSTGRES_HOST}:5432/platform?sslmode=require"}
+            - {name: MLOPS_DATABASE_PASSWORD_FILE, value: /mnt/secrets/postgres-password}
+            - {name: MLOPS_TRACKING_URI, value: "http://mlflow.mlops-system.svc.cluster.local:5000"}
+            - {name: MLOPS_PROJECTS_DIR, value: /tmp/projects}
+            - {name: MLOPS_CORS_ORIGINS, value: "${DASHBOARD_URL}"}
+            # Read-only public demo: anyone can read; writes need a token.
+            - {name: MLOPS_PUBLIC_READ, value: "true"}
+            # Deployments created through the API run in this cluster.
+            - {name: MLOPS_DEPLOY_BACKEND, value: kubernetes}
+            - {name: MLOPS_KUBE_CONTEXT, value: ""}
+            - {name: MLOPS_KIND_CLUSTER, value: ""}
+            - {name: MLOPS_KUBE_ENDPOINT_MODE, value: service}
+            - {name: MLOPS_KUBE_TRACKING_URI, value: "http://mlflow.mlops-system.svc.cluster.local:5000"}
+            - {name: MLOPS_SERVING_IMAGE, value: "${ACR}/mlops-serving@${SERVING_DIGEST}"}
+            - {name: HOME, value: /tmp}
+          ports:
+            - {name: http, containerPort: 8000}
+          readinessProbe:
+            httpGet: {path: /api/v1/health, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /api/v1/health, port: http}
+            periodSeconds: 20
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          resources:
+            requests: {cpu: 100m, memory: 384Mi}
+            limits: {cpu: "1", memory: 1Gi}
+          volumeMounts:
+            - {name: secrets, mountPath: /mnt/secrets, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: secrets
+          csi:
+            driver: secrets-store.csi.k8s.io
+            readOnly: true
+            volumeAttributes: {secretProviderClass: platform-secrets}
+        - name: tmp
+          emptyDir: {sizeLimit: 1Gi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mlops-api
+  namespace: mlops-system
+spec:
+  selector: {app.kubernetes.io/name: mlops-api}
+  ports:
+    - {name: http, port: 80, targetPort: http}
+---
+# MLflow is reachable only from the control API, inference pods, and the
+# ingress-less operator port-forward; the API only from the ingress.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mlflow
+  namespace: mlops-system
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: mlflow}
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: mlops-api}
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: mlops}
+      ports:
+        - {protocol: TCP, port: 5000}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mlops-api
+  namespace: mlops-system
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: mlops-api}
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: app-routing-system}
+      ports:
+        - {protocol: TCP, port: 8000}
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    email: ${ACME_EMAIL}
+    privateKeySecretRef: {name: letsencrypt-account}
+    solvers:
+      - http01:
+          ingress:
+            ingressClassName: webapprouting.kubernetes.azure.com
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: mlops-api
+  namespace: mlops-system
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt
+spec:
+  ingressClassName: webapprouting.kubernetes.azure.com
+  tls:
+    - hosts: ["api.${DOMAIN}"]
+      secretName: api-tls
+  rules:
+    - host: api.${DOMAIN}
+      http:
+        paths:
+          - path: /api/v1
+            pathType: Prefix
+            backend:
+              service: {name: mlops-api, port: {number: 80}}

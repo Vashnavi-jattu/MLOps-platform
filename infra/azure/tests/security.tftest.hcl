@@ -27,7 +27,7 @@ run "plan" {
     outputs = {
       cluster_name       = "aks-mlops"
       workload_client_id = "33333333-3333-3333-3333-333333333333"
-      ingress_ip         = "198.51.100.1"
+      oidc_issuer_url    = "https://issuer.example.com/"
     }
   }
   assert {
