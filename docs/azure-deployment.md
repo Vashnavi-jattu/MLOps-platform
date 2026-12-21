@@ -75,3 +75,34 @@ covered by `validate` and the real plan only.
 
 To rotate the database password, increase `postgres_password_version` and
 apply; PostgreSQL and Key Vault receive the new value together.
+
+## Database and artifact storage (MF-073)
+
+**Platform records.** The control API and CLI keep projects, deployments,
+releases, canary runs, drift checks, tokens, and the audit log in
+PostgreSQL when `MLOPS_DATABASE_URL` is set, for example
+`postgresql+psycopg://mlopsadmin:<password>@<postgres_host>:5432/platform?sslmode=require`,
+and in a local SQLite file otherwise. The schema is managed by Alembic
+migrations in `src/mlops_platform/migrations`, applied automatically when
+the store opens. Databases created before MF-073 are upgraded in place.
+
+**MLflow.** In Azure, the MLflow server uses the `mlflow` database and
+`--artifacts-destination wasbs://mlflow-artifacts@<storage_account_name>.blob.core.windows.net/`.
+It authenticates to Blob Storage with its workload identity (no keys), so
+clients still only need the tracking URI.
+
+**Backups.** PostgreSQL Flexible Server keeps 7 days of point-in-time
+restore; Blob Storage keeps versions and 7 days of soft-deleted blobs and
+containers. Restore a server with
+`az postgres flexible-server restore --source-server <name> --restore-time <UTC time> --name <new name>`.
+
+**Verified locally** (in CI too):
+
+| Check | Command | What it proves |
+| --- | --- | --- |
+| PostgreSQL store | `make db-test` | Migrations reach the current revision on a fresh PostgreSQL; records, upserts, and every service's queries work; a `pg_dump` backup restores into a new database with its records and schema version. |
+| Legacy upgrade | `make test` | A pre-MF-073 SQLite database keeps its data and gains the new tables and columns. |
+| Blob artifacts | `make blob-test` | An MLflow server writes artifacts through the same `wasbs://` code used in Azure, to Azurite (the Blob Storage emulator); the run and its file are still readable after Azurite, MLflow, and PostgreSQL restart. |
+
+Not yet verified: workload-identity sign-in to a real storage account and
+a real point-in-time restore, which need the Azure subscription.

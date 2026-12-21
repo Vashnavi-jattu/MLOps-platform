@@ -1,7 +1,7 @@
 # Use the Python interpreter from the active virtual environment.
 PYTHON ?= python
 
-.PHONY: install data services-up services-down services-logs services-check services-verify docker-train-lock docker-train-build docker-train docker-train-test serving-build serving-test e2e-test kind-up kind-down kind-sample k8s-deploy k8s-test k8s-probe-test k8s-config-test k8s-recovery-test monitoring-up k8s-hpa load-test alert-test autoscale-report canary-split-test canary-test canary-rollback-test drift-test load-test-cluster azure-validate azure-test azure-plan azure-stop azure-start lint format-check typecheck test check
+.PHONY: install data services-up services-down services-logs services-check services-verify docker-train-lock docker-train-build docker-train docker-train-test serving-build serving-test e2e-test kind-up kind-down kind-sample k8s-deploy k8s-test k8s-probe-test k8s-config-test k8s-recovery-test monitoring-up k8s-hpa load-test alert-test autoscale-report canary-split-test canary-test canary-rollback-test drift-test load-test-cluster azure-validate azure-test azure-plan azure-stop azure-start db-test blob-test lint format-check typecheck test check
 
 install:
 	$(PYTHON) -m pip install -e ".[dev]"
@@ -191,6 +191,23 @@ azure-stop:
 azure-start:
 	az postgres flexible-server start --resource-group $(AZURE_RG) --name $$(cd infra/azure && terraform output -raw postgres_server_name)
 	az aks start --resource-group $(AZURE_RG) --name aks-mlops
+
+# Run the platform database tests against a throwaway PostgreSQL (MF-073).
+# The container is started with --rm, so stopping it also cleans it up.
+DB_TEST_IMAGE = postgres:16-alpine
+db-test:
+	docker run -d --rm --name mlops-db-test -e POSTGRES_PASSWORD=test -p 127.0.0.1:55432:5432 $(DB_TEST_IMAGE) >/dev/null
+	for i in $$(seq 1 30); do docker exec mlops-db-test pg_isready -U postgres >/dev/null 2>&1 && break; sleep 1; done
+	MLOPS_TEST_PG_CONTAINER=mlops-db-test MLOPS_TEST_DATABASE_URL=postgresql+psycopg://postgres:test@127.0.0.1:55432/postgres $(PYTHON) -B -m pytest -n 0 tests/test_database.py -v; status=$$?; docker stop mlops-db-test >/dev/null; exit $$status
+
+# MLflow artifacts in Blob Storage (Azurite) survive restarts (MF-073).
+blob-test:
+	docker compose --profile azure-local up -d --build --wait mlflow-azure
+	MLFLOW_TRACKING_URI=http://localhost:5003 $(PYTHON) scripts/verify_tracking_persistence.py log
+	docker compose --profile azure-local restart azurite mlflow-azure
+	docker compose --profile azure-local up -d --wait mlflow-azure
+	MLFLOW_TRACKING_URI=http://localhost:5003 $(PYTHON) scripts/verify_tracking_persistence.py check
+	docker compose --profile azure-local stop mlflow-azure azurite
 
 lint:
 	$(PYTHON) -m ruff check .

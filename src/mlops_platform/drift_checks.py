@@ -25,21 +25,6 @@ from mlops_platform.drift import (
 from mlops_platform.errors import LifecycleError, NotFoundError, ServiceUnavailableError
 from mlops_platform.store import PlatformStore, utc_now
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS drift_checks (
-    id TEXT PRIMARY KEY,
-    deployment_id TEXT NOT NULL,
-    model_name TEXT NOT NULL,
-    model_version TEXT NOT NULL,
-    checked_at TEXT NOT NULL,
-    window_hours INTEGER NOT NULL,
-    rows INTEGER NOT NULL,
-    status TEXT NOT NULL,
-    features TEXT NOT NULL,
-    reference TEXT NOT NULL
-);
-"""
-
 
 @dataclass(frozen=True)
 class DriftCheck:
@@ -62,8 +47,6 @@ class DriftService:
         self.store = store
         self.deployments = deployments
         self.tracking_uri = tracking_uri
-        with store._tx() as db:
-            db.executescript(SCHEMA)
 
     def check(self, deployment_id: str, window_hours: int = 1) -> DriftCheck:
         record = self.deployments.refresh(deployment_id)
@@ -111,7 +94,8 @@ class DriftService:
             deployment_id=deployment_id,
             model_name=record.model_name,
             model_version=record.model_version,
-            checked_at=utc_now(),
+            # Milliseconds keep checks made within one second in order.
+            checked_at=utc_now(precise=True),
             window_hours=int(aggregates["window_hours"]),
             rows=int(aggregates["rows"]),
             status=overall_status(results),
@@ -155,7 +139,7 @@ class DriftService:
             params = (deployment_id,)
         with self.store._tx() as db:
             rows = db.execute(
-                query + " ORDER BY checked_at DESC, rowid DESC LIMIT ?",
+                query + " ORDER BY checked_at DESC, id DESC LIMIT ?",
                 (*params, limit),
             )
             return [_check(row) for row in rows.fetchall()]

@@ -1,15 +1,14 @@
 """Persistent platform records: projects, operations, and deployments.
 
-MLflow owns runs and model versions. This SQLite store keeps the records
-MLOPs itself owns, shared by the CLI and the control API. The database lives
-at ``$MLOPS_HOME/platform.db`` (default ``~/.mlops``). A PostgreSQL backend
-with migrations is planned for the hosted releases.
+MLflow owns runs and model versions. This store keeps the records MLOPs
+itself owns, shared by the CLI and the control API. It uses PostgreSQL when
+``MLOPS_DATABASE_URL`` is set (MF-073) and otherwise a SQLite file at
+``$MLOPS_HOME/platform.db`` (default ``~/.mlops``). The schema is managed by
+Alembic migrations (``mlops_platform/migrations``).
 """
 
 import json
 import os
-import sqlite3
-import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -18,64 +17,8 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from mlops_platform.database import Database, IntegrityError, Session
 from mlops_platform.errors import MLOPsError, NotFoundError
-
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS projects (
-    id TEXT PRIMARY KEY,
-    description TEXT NOT NULL DEFAULT '',
-    config_path TEXT NOT NULL,
-    created_at TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS operations (
-    id TEXT PRIMARY KEY,
-    kind TEXT NOT NULL,
-    status TEXT NOT NULL,
-    project_id TEXT,
-    created_at TEXT NOT NULL,
-    started_at TEXT,
-    finished_at TEXT,
-    result TEXT,
-    error TEXT
-);
-CREATE TABLE IF NOT EXISTS api_tokens (
-    name TEXT PRIMARY KEY,
-    role TEXT NOT NULL,
-    token_hash TEXT NOT NULL UNIQUE,
-    created_at TEXT NOT NULL,
-    revoked_at TEXT
-);
-CREATE TABLE IF NOT EXISTS audit_log (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    at TEXT NOT NULL,
-    actor TEXT NOT NULL,
-    role TEXT,
-    method TEXT NOT NULL,
-    path TEXT NOT NULL,
-    status_code INTEGER NOT NULL,
-    outcome TEXT NOT NULL,
-    request_id TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS deployment_events (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    deployment_id TEXT NOT NULL,
-    status TEXT NOT NULL,
-    message TEXT,
-    at TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS deployments (
-    id TEXT PRIMARY KEY,
-    model_name TEXT NOT NULL,
-    model_version TEXT NOT NULL,
-    status TEXT NOT NULL,
-    endpoint TEXT,
-    container_name TEXT,
-    port INTEGER,
-    error TEXT,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-);
-"""
 
 OPERATION_STATES = ("pending", "running", "succeeded", "failed")
 DEPLOYMENT_STATES = ("pending", "starting", "healthy", "failed", "stopped")
@@ -88,8 +31,9 @@ class ConflictError(MLOPsError):
     exit_code = 4
 
 
-def utc_now() -> str:
-    return datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
+def utc_now(precise: bool = False) -> str:
+    spec = "milliseconds" if precise else "seconds"
+    return datetime.now(UTC).isoformat(timespec=spec).replace("+00:00", "Z")
 
 
 def default_store_path() -> Path:
@@ -134,28 +78,21 @@ class DeploymentRecord:
 
 
 class PlatformStore:
-    """Thread-safe SQLite access; one connection guarded by a lock."""
+    """Platform records in PostgreSQL or SQLite (see module docstring)."""
 
-    def __init__(self, path: str | Path | None = None) -> None:
-        self.path = Path(path) if path else default_store_path()
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._lock = threading.Lock()
-        self._db = sqlite3.connect(self.path, check_same_thread=False)
-        self._db.row_factory = sqlite3.Row
-        with self._tx() as db:
-            db.executescript(SCHEMA)
-            # Added in MF-052; older databases gain the column here.
-            columns = {row[1] for row in db.execute("PRAGMA table_info(deployments)")}
-            if "backend" not in columns:
-                db.execute(
-                    "ALTER TABLE deployments ADD COLUMN backend TEXT NOT NULL "
-                    "DEFAULT 'docker'"
-                )
+    def __init__(self, path: str | Path | None = None, url: str | None = None) -> None:
+        database_url = url or (None if path else os.environ.get("MLOPS_DATABASE_URL"))
+        if database_url:
+            self.path: Path | None = None
+            self.db = _shared_database(database_url)
+        else:
+            self.path = Path(path) if path else default_store_path()
+            self.db = _shared_database(f"sqlite:///{self.path}", self.path)
 
     @contextmanager
-    def _tx(self) -> Iterator[sqlite3.Connection]:
-        with self._lock, self._db:
-            yield self._db
+    def _tx(self) -> Iterator[Session]:
+        with self.db.transaction() as session:
+            yield session
 
     # ------------------------------------------------------------ projects
 
@@ -174,7 +111,7 @@ class PlatformStore:
                         record.created_at,
                     ),
                 )
-        except sqlite3.IntegrityError as exc:
+        except IntegrityError as exc:
             raise ConflictError(f"Project '{project_id}' already exists.") from exc
         return record
 
@@ -334,7 +271,7 @@ class PlatformStore:
                     "VALUES (?, ?, ?, ?)",
                     (name, role, token_hash, utc_now()),
                 )
-        except sqlite3.IntegrityError as exc:
+        except IntegrityError as exc:
             raise ConflictError(f"A token named '{name}' already exists.") from exc
 
     def active_tokens(self) -> list[dict[str, Any]]:
@@ -405,10 +342,24 @@ class PlatformStore:
         return [dict(row) for row in rows]
 
     def close(self) -> None:
-        self._db.close()
+        """Nothing to do: the engine is shared for the process's lifetime."""
 
 
-def _operation(row: sqlite3.Row) -> OperationRecord:
+def _operation(row: Any) -> OperationRecord:
     values = dict(row)
     values["result"] = json.loads(values["result"]) if values["result"] else None
     return OperationRecord(**values)
+
+
+_databases: dict[str, Database] = {}
+_databases_lock = __import__("threading").Lock()
+
+
+def _shared_database(url: str, sqlite_path: Path | None = None) -> Database:
+    """One engine (and one migration run) per database URL per process."""
+    with _databases_lock:
+        if url not in _databases:
+            if sqlite_path is not None:
+                sqlite_path.parent.mkdir(parents=True, exist_ok=True)
+            _databases[url] = Database(url)
+        return _databases[url]

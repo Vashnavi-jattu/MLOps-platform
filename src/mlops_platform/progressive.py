@@ -31,21 +31,6 @@ from mlops_platform.kubernetes import KubernetesBackend
 from mlops_platform.monitoring import Prometheus, VersionStats
 from mlops_platform.store import DeploymentRecord, PlatformStore, utc_now
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS canary_runs (
-    id TEXT PRIMARY KEY,
-    champion_deployment TEXT NOT NULL,
-    challenger_deployment TEXT NOT NULL,
-    status TEXT NOT NULL,
-    policy TEXT NOT NULL,
-    stages TEXT NOT NULL DEFAULT '[]',
-    failure_reason TEXT,
-    recovery_seconds REAL,
-    started_at TEXT NOT NULL,
-    finished_at TEXT
-);
-"""
-
 
 @dataclass(frozen=True)
 class CanaryPolicy:
@@ -141,8 +126,6 @@ class ProgressiveRollout:
         self.prometheus = prometheus or Prometheus()
         self.sleep = sleep
         self.log = log
-        with store._tx() as db:
-            db.executescript(SCHEMA)
 
     def run(
         self, champion_id: str, challenger_id: str, policy: CanaryPolicy
@@ -258,23 +241,21 @@ class ProgressiveRollout:
 
     def _save(self, run: CanaryRun) -> None:
         with self.store._tx() as db:
-            db.execute(
-                "INSERT OR REPLACE INTO canary_runs (id, champion_deployment, "
-                "challenger_deployment, status, policy, stages, failure_reason, "
-                "recovery_seconds, started_at, finished_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    run.id,
-                    run.champion_deployment,
-                    run.challenger_deployment,
-                    run.status,
-                    json.dumps(run.policy),
-                    json.dumps([asdict(stage) for stage in run.stages]),
-                    run.failure_reason,
-                    run.recovery_seconds,
-                    run.started_at,
-                    run.finished_at,
-                ),
+            db.upsert(
+                "canary_runs",
+                {
+                    "id": run.id,
+                    "champion_deployment": run.champion_deployment,
+                    "challenger_deployment": run.challenger_deployment,
+                    "status": run.status,
+                    "policy": json.dumps(run.policy),
+                    "stages": json.dumps([asdict(stage) for stage in run.stages]),
+                    "failure_reason": run.failure_reason,
+                    "recovery_seconds": run.recovery_seconds,
+                    "started_at": run.started_at,
+                    "finished_at": run.finished_at,
+                },
+                keys=["id"],
             )
 
 

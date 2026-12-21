@@ -80,6 +80,12 @@ jobs:
       - name: Check the tracking server
         run: make services-check
 
+      - name: Platform database on PostgreSQL (MF-073)
+        run: make db-test 2>&1 | tee -a integration.log
+
+      - name: MLflow artifacts on Blob Storage via Azurite (MF-073)
+        run: make blob-test 2>&1 | tee -a integration.log
+
       - name: Containerized training (MF-029)
         run: make docker-train-test 2>&1 | tee -a integration.log
 

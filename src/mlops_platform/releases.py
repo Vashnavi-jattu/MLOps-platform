@@ -15,7 +15,6 @@ Rules:
 """
 
 import json
-import sqlite3
 import time
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -39,44 +38,6 @@ ReleaseState = Literal[
 ]
 Role = Literal["champion", "challenger"]
 ROLES: tuple[Role, ...] = ("champion", "challenger")
-
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS releases (
-    id TEXT PRIMARY KEY,
-    model_name TEXT NOT NULL,
-    model_version TEXT NOT NULL,
-    model_run_id TEXT NOT NULL,
-    environment TEXT NOT NULL,
-    image TEXT NOT NULL,
-    image_digest TEXT NOT NULL,
-    image_ref TEXT NOT NULL,
-    state TEXT NOT NULL,
-    requested_by TEXT NOT NULL,
-    requested_at TEXT NOT NULL,
-    notes TEXT NOT NULL DEFAULT '',
-    decided_by TEXT,
-    decided_at TEXT,
-    decision TEXT,
-    decision_reason TEXT,
-    deployment_id TEXT,
-    history TEXT NOT NULL DEFAULT '[]'
-);
--- Which release currently serves each role, per environment and model
--- (MF-060). Rows are replaced as releases deploy; the releases keep history.
-CREATE TABLE IF NOT EXISTS release_slots (
-    environment TEXT NOT NULL,
-    model_name TEXT NOT NULL,
-    role TEXT NOT NULL,
-    release_id TEXT NOT NULL,
-    model_version TEXT NOT NULL,
-    image_digest TEXT NOT NULL,
-    deployment_id TEXT NOT NULL,
-    registry_alias TEXT NOT NULL,
-    previous_release_id TEXT,
-    updated_at TEXT NOT NULL,
-    PRIMARY KEY (environment, model_name, role)
-);
-"""
 
 
 @dataclass(frozen=True)
@@ -154,19 +115,6 @@ class ReleaseService:
         self.deployments = deployments
         self.tracking_uri = tracking_uri
         self.image = image
-        with store._tx() as db:
-            db.executescript(SCHEMA)
-            columns = {row[1] for row in db.execute("PRAGMA table_info(releases)")}
-            if "role" not in columns:  # added in MF-060
-                db.execute(
-                    "ALTER TABLE releases ADD COLUMN role TEXT NOT NULL "
-                    "DEFAULT 'champion'"
-                )
-            if "deploy_config" not in columns:  # added in MF-064
-                db.execute(
-                    "ALTER TABLE releases ADD COLUMN deploy_config TEXT NOT NULL "
-                    "DEFAULT '{}'"
-                )
 
     # -------------------------------------------------------------- reads
 
@@ -473,23 +421,21 @@ class ReleaseService:
         ]
         previous_id = previous[0].release_id if previous else None
         with self.store._tx() as db:
-            db.execute(
-                "INSERT OR REPLACE INTO release_slots (environment, model_name, role, "
-                "release_id, model_version, image_digest, deployment_id, "
-                "registry_alias, previous_release_id, updated_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    release.environment,
-                    release.model_name,
-                    release.role,
-                    release.id,
-                    release.model_version,
-                    release.image_digest,
-                    release.deployment_id,
-                    alias,
-                    previous_id,
-                    utc_now(),
-                ),
+            db.upsert(
+                "release_slots",
+                {
+                    "environment": release.environment,
+                    "model_name": release.model_name,
+                    "role": release.role,
+                    "release_id": release.id,
+                    "model_version": release.model_version,
+                    "image_digest": release.image_digest,
+                    "deployment_id": release.deployment_id,
+                    "registry_alias": alias,
+                    "previous_release_id": previous_id,
+                    "updated_at": utc_now(),
+                },
+                keys=["environment", "model_name", "role"],
             )
         if previous_id and previous_id != release.id:
             old = self.get(previous_id)
@@ -529,7 +475,7 @@ def _event(state: str, actor: str, message: str) -> dict[str, str]:
     return {"state": state, "actor": actor, "message": message, "at": utc_now()}
 
 
-def _release(row: sqlite3.Row) -> Release:
+def _release(row: Any) -> Release:
     values = dict(row)
     values["history"] = json.loads(values["history"])
     return Release(**values)

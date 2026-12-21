@@ -116,6 +116,45 @@ services:
       # The project folder (config + data) is mounted read-only.
       - ${MLOPS_PROJECT_DIR:-./examples}:/project:ro
 
+  # ------------------------------------------------------------------
+  # Azure Blob Storage check (MF-073): `make blob-test` starts these.
+  # Azurite emulates Blob Storage; a second MLflow server stores its
+  # artifacts there through the same wasbs:// code path used in Azure, and
+  # its metadata in a separate PostgreSQL database.
+  azurite:
+    profiles: ["azure-local"]
+    image: mcr.microsoft.com/azure-storage/azurite@sha256:c26024d62bf4a5b88a40968afd217234c00e1fc9a4790dc6105d1ca7979f6eec
+    command: azurite-blob --blobHost 0.0.0.0 --loose --skipApiVersionCheck
+    volumes:
+      - azurite-data:/data
+
+  mlflow-azure:
+    profiles: ["azure-local"]
+    image: mlops-mlflow:3.18.0
+    depends_on:
+      postgres:
+        condition: service_healthy
+      azurite:
+        condition: service_started
+    environment:
+      MLFLOW_BACKEND_STORE_URI: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/mlflow_azure
+      # Azurite's published development account (not a secret).
+      AZURE_STORAGE_CONNECTION_STRING: "DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://azurite:10000/devstoreaccount1;"
+    command:
+      - /bin/sh
+      - -c
+      - >-
+        python /opt/mlops/ensure_database.py mlflow_azure
+        && python /opt/mlops/ensure_container.py mlflow-artifacts
+        && exec mlflow server --host 0.0.0.0 --port 5000
+        --backend-store-uri "$${MLFLOW_BACKEND_STORE_URI}"
+        --serve-artifacts
+        --artifacts-destination "wasbs://mlflow-artifacts@devstoreaccount1.blob.core.windows.net/"
+        --allowed-hosts "localhost:*,127.0.0.1:*"
+    ports:
+      - "127.0.0.1:5003:5000"
+
 volumes:
+  azurite-data:
   postgres-data:
   objectstore-data:
