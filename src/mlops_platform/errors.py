@@ -40,6 +40,25 @@ class ServiceUnavailableError(MLOPsError):
     exit_code = 3
 
 
+# MLflow error codes that mean the tracking server is down or failing rather
+# than that the run or model is missing (MF-077).
+TRACKING_UNAVAILABLE_CODES = frozenset(
+    {"INTERNAL_ERROR", "TEMPORARILY_UNAVAILABLE", "REQUEST_LIMIT_EXCEEDED"}
+)
+
+
+def raise_if_tracking_unavailable(exc: Exception) -> None:
+    """Turn an MLflow outage into ServiceUnavailableError.
+
+    Without this an unreachable server looked like a missing model (404) or
+    an unexpected failure (500), and callers could not tell to retry.
+    """
+    if getattr(exc, "error_code", None) in TRACKING_UNAVAILABLE_CODES:
+        raise ServiceUnavailableError(
+            "The MLflow tracking server is unavailable or failed; try again shortly."
+        ) from exc
+
+
 class LifecycleError(MLOPsError):
     """A lifecycle rule, such as a quality gate, refused an operation."""
 

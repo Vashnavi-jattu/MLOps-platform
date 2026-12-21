@@ -19,18 +19,34 @@ spec:
       labels:
         app: hello
     spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        seccompProfile: {type: RuntimeDefault}
       containers:
         - name: hello
-          image: nginx:1.29-alpine
+          # Runs as a non-root user on port 8080 (MF-077).
+          image: nginxinc/nginx-unprivileged:1.29-alpine
           ports:
-            - containerPort: 80
+            - containerPort: 8080
           readinessProbe:
             httpGet:
               path: /
-              port: 80
+              port: 8080
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
           resources:
             requests: {cpu: 10m, memory: 16Mi}
             limits: {cpu: 100m, memory: 64Mi}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {}
 ---
 apiVersion: v1
 kind: Service
@@ -43,5 +59,5 @@ spec:
     app: hello
   ports:
     - port: 80
-      targetPort: 80
+      targetPort: 8080
       nodePort: 30080

@@ -131,6 +131,10 @@ spec:
       labels:
         k8s-app: metrics-server
     spec:
+      # Added (MF-077): the upstream manifest sets only container-level fields.
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
       containers:
       - args:
         - --cert-dir=/tmp

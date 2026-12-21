@@ -20,11 +20,13 @@ from typing import Any
 
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import Connection, Engine, create_engine, event, text
+from sqlalchemy import Connection, Engine, create_engine, event, make_url, text
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, InterfaceError, OperationalError
 from sqlalchemy.schema import MetaData, Table
+
+from mlops_platform.errors import ServiceUnavailableError
 
 MIGRATIONS = Path(__file__).with_name("migrations")
 # Placeholders outside quoted strings.
@@ -85,10 +87,33 @@ class Database:
             )
             event.listen(self.engine, "connect", _sqlite_pragmas)
         else:
-            self.engine = create_engine(url, pool_pre_ping=True, pool_size=5)
+            # Fail in seconds, not minutes, when the server is unreachable.
+            self.engine = create_engine(
+                url,
+                pool_pre_ping=True,
+                pool_size=5,
+                connect_args={"connect_timeout": 5},
+            )
         # SQLite allows one writer; serialize this process's transactions.
         self._lock = threading.Lock() if self.is_sqlite else None
-        self.migrate()
+        with self._unavailable_as_error():
+            self.migrate()
+
+    @contextmanager
+    def _unavailable_as_error(self) -> Iterator[None]:
+        """Report a lost or unreachable database as ServiceUnavailableError.
+
+        The API turns that into 503 instead of an unexplained 500 (MF-077).
+        The message names the database without its password.
+        """
+        try:
+            yield
+        except (OperationalError, InterfaceError) as exc:
+            where = make_url(self.url).render_as_string(hide_password=True)
+            raise ServiceUnavailableError(
+                f"The platform database ({where}) is unavailable: "
+                f"{str(exc.orig).splitlines()[0] if exc.orig else type(exc).__name__}"
+            ) from exc
 
     @classmethod
     def for_sqlite_file(cls, path: Path) -> "Database":
@@ -114,10 +139,14 @@ class Database:
     @contextmanager
     def transaction(self) -> Iterator[Session]:
         if self._lock is None:
-            with self.engine.begin() as connection:
+            with self._unavailable_as_error(), self.engine.begin() as connection:
                 yield Session(connection)
             return
-        with self._lock, self.engine.begin() as connection:
+        with (
+            self._unavailable_as_error(),
+            self._lock,
+            self.engine.begin() as connection,
+        ):
             yield Session(connection)
 
     def dispose(self) -> None:

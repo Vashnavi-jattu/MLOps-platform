@@ -3,7 +3,7 @@
 This page describes how the platform protects models, data, and
 infrastructure. It also records the MF-076 security audit: what was checked,
 what was found, and what changed. The failure and vulnerability-scan tests
-that back it up are in [MF-077](#automated-checks).
+that back it up are in [MF-077](#mf-077-failure-tests-and-scans).
 
 ## Threat model in one paragraph
 
@@ -133,10 +133,60 @@ MF-071.
 Please report security issues privately to the repository owner through a
 GitHub security advisory rather than a public issue.
 
+## MF-077 failure tests and scans
+
+### Failure tests
+
+`tests/test_failures.py` sweeps every write route from the OpenAPI
+document, so a new route is covered without editing the test:
+
+- **Denied writes.** Every write without a token is 401, every write by a
+  viewer is 403, and each one lands in the audit log as denied. Revoked,
+  expired, malformed, and non-Bearer tokens are refused. Operators cannot
+  approve releases or read the audit log.
+- **Invalid payloads.** Unknown fields, wrong types, malformed JSON, and
+  oversized bodies get 4xx with the error envelope on every route; none
+  returns 500 or a stack trace.
+- **Missing dependencies.** With MLflow down, `/health` says `degraded`,
+  model and run reads return 503 (before the fix they returned 404 or 500),
+  and a training operation fails with a clear message. With PostgreSQL down,
+  requests return 503 and the message names the database without its
+  password; start-up fails fast with the same message.
+
+### Scans
+
+| Command | What it checks | Result (2026-12-21) |
+| --- | --- | --- |
+| `make secrets-scan` | gitleaks over all Git history | Clean. One false positive, Azurite's published development key, is allowed in `.gitleaks.toml`. |
+| `make config-scan` | Trivy on `k8s/` and `docker/` | Clean at HIGH and CRITICAL after the fixes below; one accepted finding. |
+| `make image-scan` | Trivy on the four images, fixable HIGH and CRITICAL | Clean after the fixes below; four accepted kubectl findings. |
+| `make azure-test`, Infrastructure CI | Terraform tests and Trivy on `infra/` | Clean (MF-071). |
+
+`make security-scan` runs all three. CI runs the secrets and config scans in
+`security.yml` (also weekly) and the image scans in `images.yml`.
+
+### What the scans found and what changed
+
+| Finding | Fix |
+| --- | --- |
+| OS packages in all images (glibc, OpenSSL, zstd, shadow, zlib, apt) had fixed HIGH CVEs. | Python base image moved to the 2026-12-19 digest; the MLflow image now applies Debian security updates. |
+| pip's vendored urllib3, msgpack, and setuptools code had HIGH CVEs, even with current pip. | pip is removed from the serving, API, and training images after installing; nothing uses it at run time. The MLflow image upgrades setuptools. |
+| kubectl 1.36.1 in the API image had 34 Go CVEs. | Moved to 1.36.8 (checksum verified). Four remain; see below. |
+| The Prometheus role had `nodes/proxy`, which reaches every kubelet API. | Prometheus scrapes cAdvisor straight from the kubelet with only `nodes/metrics`. Verified on kind. |
+| Grafana, the k6 job, and the sample app could write to their root filesystems; the sample app and metrics-server ran with default pod security. | Read-only root filesystems with an `emptyDir` for `/tmp`, non-root nginx for the sample, and a restricted pod security context for metrics-server. Verified on kind. |
+
+Accepted findings, with reasons, are in `.trivyignore.yaml`:
+
+- **KSV-0056** on the deployer Role: it must create the Services for the
+  inference Deployments it manages. The Role is limited to one namespace.
+- **Four Go CVEs in kubectl** (Go 1.26.11 and x/net 0.62): every current
+  kubectl release is built with these versions, so no fixed binary exists
+  yet. kubectl only calls the cluster's own API server. Revisit with the
+  next patch release.
+
 ## Automated checks
 
-- `tests/test_auth.py` and `tests/test_security.py` cover roles, tokens,
-  expiry, path restrictions, body limits, and headers.
-- `make azure-test` runs the Terraform security tests; Infrastructure CI
-  also runs a Trivy config scan.
-- MF-077 adds image and manifest scans and a secrets scan.
+- `tests/test_auth.py`, `tests/test_security.py`, and
+  `tests/test_failures.py` cover roles, tokens, expiry, path restrictions,
+  body limits, headers, denied writes, bad input, and outages.
+- `make security-scan` runs the secrets, configuration, and image scans.

@@ -1,0 +1,9 @@
+# Secret scanning rules (MF-077): gitleaks' default rules plus one exception.
+title = "MLOPs platform"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Azurite's published development account key, the same on every machine"
+regexes = ['''Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==''']

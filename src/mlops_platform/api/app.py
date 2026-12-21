@@ -26,6 +26,7 @@ from fastapi import APIRouter, Depends, FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from mlflow.exceptions import MlflowException
 from pydantic import BaseModel, ConfigDict, Field
 
 from mlops_platform import __version__
@@ -45,6 +46,7 @@ from mlops_platform.deployments import (
 )
 from mlops_platform.drift_checks import DriftService
 from mlops_platform.errors import (
+    TRACKING_UNAVAILABLE_CODES,
     ConfigurationError,
     DatasetValidationError,
     LifecycleError,
@@ -258,14 +260,25 @@ def create_api(
         denied = response.status_code in (401, 403)
         if is_api and (request.method not in ("GET", "HEAD", "OPTIONS") or denied):
             actor: Principal | None = getattr(request.state, "actor", None)
-            store.record_audit(
-                actor=actor.name if actor else "anonymous",
-                role=actor.role if actor else None,
-                method=request.method,
-                path=request.url.path,
-                status_code=response.status_code,
-                request_id=response.headers.get("x-request-id", uuid4().hex),
-            )
+            try:
+                store.record_audit(
+                    actor=actor.name if actor else "anonymous",
+                    role=actor.role if actor else None,
+                    method=request.method,
+                    path=request.url.path,
+                    status_code=response.status_code,
+                    request_id=response.headers.get("x-request-id", uuid4().hex),
+                )
+            except ServiceUnavailableError:
+                # The database is down, so the write itself failed too. Keep
+                # the record in the logs rather than turning 503 into 500.
+                logger.error(
+                    "Audit record not stored: %s %s -> %s by %s",
+                    request.method,
+                    request.url.path,
+                    response.status_code,
+                    actor.name if actor else "anonymous",
+                )
         return response
 
     app.state.store = store
@@ -297,6 +310,19 @@ def create_api(
         ]
         return _error(422, "validation_error", "The request is invalid.", details)
 
+    @app.exception_handler(MlflowException)
+    async def tracking_error(_: Request, exc: MlflowException) -> JSONResponse:
+        """MLflow failures not handled closer to the call (MF-077)."""
+        if exc.error_code in TRACKING_UNAVAILABLE_CODES:
+            logger.warning("MLflow unavailable: %s", exc)
+            return _error(
+                503,
+                ServiceUnavailableError.code,
+                "The MLflow tracking server is unavailable; try again shortly.",
+            )
+        logger.exception("Unexpected MLflow failure")
+        return _error(500, "internal_error", "Unexpected server error.")
+
     @app.exception_handler(Exception)
     async def unexpected_error(_: Request, exc: Exception) -> JSONResponse:
         logger.exception("Unexpected API failure")
@@ -321,6 +347,18 @@ def create_api(
                 store.update_operation(operation.id, "succeeded", result=result)
             except MLOPsError as exc:
                 store.update_operation(operation.id, "failed", error=str(exc))
+            except MlflowException as exc:
+                if exc.error_code not in TRACKING_UNAVAILABLE_CODES:
+                    logger.exception("Operation failed")
+                store.update_operation(
+                    operation.id,
+                    "failed",
+                    error=(
+                        "The MLflow tracking server is unavailable; try again shortly."
+                        if exc.error_code in TRACKING_UNAVAILABLE_CODES
+                        else "Unexpected MLflow failure; see server logs."
+                    ),
+                )
             except Exception as exc:
                 logger.exception("Operation failed")
                 store.update_operation(
@@ -352,7 +390,9 @@ def create_api(
         except ServiceUnavailableError:
             tracking = "unavailable"
         return {
-            "status": "ok",
+            # Still 200: the API itself is up and can serve auth, projects,
+            # and operations; "degraded" tells callers MLflow is not.
+            "status": "ok" if tracking == "ok" else "degraded",
             "service_version": __version__,
             "tracking": {"uri": uri, "status": tracking},
             "auth": {

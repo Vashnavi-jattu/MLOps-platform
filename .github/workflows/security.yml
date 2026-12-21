@@ -1,0 +1,33 @@
+# Secret and configuration scans (MF-077). Image vulnerability scans run in
+# images.yml next to the builds; Terraform is scanned in infra-ci.yml.
+name: Security
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Weekly, to catch newly published issues in unchanged code.
+    - cron: "17 6 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  secrets:
+    name: Secrets in Git history
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Scan with gitleaks
+        run: make secrets-scan
+
+  config:
+    name: Kubernetes and Dockerfile configuration
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Scan with Trivy
+        run: make config-scan

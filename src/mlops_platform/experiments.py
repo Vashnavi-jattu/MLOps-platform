@@ -11,7 +11,7 @@ import mlflow.sklearn
 from mlflow.exceptions import MlflowException
 from sklearn.pipeline import Pipeline
 
-from mlops_platform.errors import NotFoundError
+from mlops_platform.errors import NotFoundError, raise_if_tracking_unavailable
 from mlops_platform.serialization import ModelBundle, load_model_bundle
 from mlops_platform.tracking import BUNDLE_ARTIFACT_PATH, TAG_PREFIX, tag
 
@@ -81,6 +81,7 @@ def get_run_details(tracking_uri: str, run_id: str) -> dict[str, Any]:
     try:
         run = client.get_run(run_id)
     except MlflowException as exc:
+        raise_if_tracking_unavailable(exc)
         raise RunNotFoundError(f"Run '{run_id}' was not found.") from exc
     artifacts = [item.path for item in client.list_artifacts(run_id)]
     return {
@@ -143,6 +144,7 @@ def model_uri_for_run(run_id: str) -> str:
     try:
         run = mlflow.get_run(run_id)
     except MlflowException as exc:
+        raise_if_tracking_unavailable(exc)
         raise RunNotFoundError(f"Run '{run_id}' was not found.") from exc
     uri = run.data.tags.get(tag("model_uri"))
     if not uri:
@@ -157,6 +159,7 @@ def restore_model(tracking_uri: str, run_id: str) -> Pipeline:
     try:
         model: Pipeline = mlflow.sklearn.load_model(uri)
     except (MlflowException, OSError) as exc:
+        raise_if_tracking_unavailable(exc)
         raise RunNotFoundError(f"Cannot restore the model for run '{run_id}'.") from exc
     return model
 
@@ -172,6 +175,7 @@ def restore_bundle(
             run_id=run_id, artifact_path=BUNDLE_ARTIFACT_PATH, dst_path=str(target)
         )
     except (MlflowException, OSError) as exc:
+        raise_if_tracking_unavailable(exc)
         raise RunNotFoundError(
             f"Cannot download artifacts for run '{run_id}'."
         ) from exc

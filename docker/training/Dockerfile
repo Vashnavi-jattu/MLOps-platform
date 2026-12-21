@@ -8,7 +8,7 @@
 #
 # Build: make docker-train-build
 # Run:   make docker-train
-FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+FROM python:3.13-slim@sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a252e4d7be36534
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -24,6 +24,9 @@ RUN pip install --root-user-action=ignore -r requirements.lock
 COPY pyproject.toml README.md ./
 COPY src ./src
 RUN pip install --root-user-action=ignore --no-deps .
+# pip is not needed at run time and vendors old copies of urllib3 and
+# msgpack that scanners flag (MF-077), so remove it from the final image.
+RUN python -m pip uninstall -y --root-user-action=ignore pip
 
 ARG GIT_SHA=unknown
 ARG GIT_DIRTY=unknown

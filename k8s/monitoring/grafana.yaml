@@ -35,6 +35,7 @@ spec:
             httpGet: {path: /api/health, port: http}
           securityContext:
             allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
             capabilities: {drop: ["ALL"]}
           resources:
             requests: {cpu: 50m, memory: 128Mi}
@@ -44,12 +45,15 @@ spec:
             - {name: provisioning, mountPath: /etc/grafana/provisioning/dashboards/dashboards.yaml, subPath: dashboards.yaml}
             - {name: dashboards, mountPath: /var/lib/grafana/dashboards}
             - {name: data, mountPath: /var/lib/grafana}
+            - {name: tmp, mountPath: /tmp}
       volumes:
         - name: provisioning
           configMap: {name: grafana-provisioning}
         - name: dashboards
           configMap: {name: grafana-dashboards}
         - name: data
+          emptyDir: {}
+        - name: tmp
           emptyDir: {}
 ---
 apiVersion: v1

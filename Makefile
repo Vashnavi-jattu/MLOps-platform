@@ -1,7 +1,7 @@
 # Use the Python interpreter from the active virtual environment.
 PYTHON ?= python
 
-.PHONY: install data services-up services-down services-logs services-check services-verify docker-train-lock docker-train-build docker-train docker-train-test serving-build serving-test e2e-test kind-up kind-down kind-sample k8s-deploy k8s-test k8s-probe-test k8s-config-test k8s-recovery-test monitoring-up k8s-hpa load-test alert-test autoscale-report canary-split-test canary-test canary-rollback-test drift-test load-test-cluster azure-validate azure-test azure-plan azure-stop azure-start db-test blob-test api-build azure-k8s-check azure-push azure-render azure-deploy web-package lint format-check typecheck test check
+.PHONY: install data services-up services-down services-logs services-check services-verify docker-train-lock docker-train-build docker-train docker-train-test serving-build serving-test e2e-test kind-up kind-down kind-sample k8s-deploy k8s-test k8s-probe-test k8s-config-test k8s-recovery-test monitoring-up k8s-hpa load-test alert-test autoscale-report canary-split-test canary-test canary-rollback-test drift-test load-test-cluster azure-validate azure-test azure-plan azure-stop azure-start db-test blob-test api-build azure-k8s-check azure-push azure-render azure-deploy web-package secrets-scan config-scan image-scan security-scan lint format-check typecheck test check
 
 install:
 	$(PYTHON) -m pip install -e ".[dev]"
@@ -34,7 +34,7 @@ services-verify:
 	$(PYTHON) scripts/verify_tracking_persistence.py check
 
 # Pin the training image's dependencies inside its own base image.
-TRAIN_BASE = python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+TRAIN_BASE = python:3.13-slim@sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a252e4d7be36534
 docker-train-lock:
 	docker run --rm -v "$(CURDIR):/src:ro" $(TRAIN_BASE) sh -c "cp -r /src/pyproject.toml /src/README.md /src/src /tmp/ && cd /tmp && pip install -q --root-user-action=ignore --disable-pip-version-check . && pip freeze --exclude mlops-platform" > docker/requirements.lock
 
@@ -257,6 +257,33 @@ web-package:
 	cd web && npm ci && NEXT_PUBLIC_API_URL=$(API_URL) npm run build
 	cd web/.next/standalone && cp -R ../static .next/static && cp -R ../../public public && zip -qr ../../dashboard.zip .
 	@echo "Deploy with: az webapp deploy --resource-group $(AZURE_RG) --name <dashboard_name> --src-path web/dashboard.zip --type zip"
+
+# ------------------------------------------------ security scans (MF-077)
+
+TRIVY = docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$(CURDIR)":/repo:ro -v mlops-trivy-cache:/root/.cache aquasec/trivy:0.77.0
+GITLEAKS = docker run --rm -v "$(CURDIR)":/repo:ro ghcr.io/gitleaks/gitleaks:v8.28.0
+SCAN_IMAGES = mlops-serving:0.1.0 mlops-api:0.1.0 mlops-trainer:0.1.0 mlops-mlflow:3.18.0
+TRIVY_SKIP = --skip-dirs /repo/k8s/azure/rendered --skip-dirs /repo/k8s/azure/rendered-check
+
+# Committed secrets anywhere in Git history.
+secrets-scan:
+	$(GITLEAKS) git /repo --config /repo/.gitleaks.toml --redact --no-banner
+
+# Kubernetes manifests and Dockerfiles (Terraform is scanned in azure-test CI).
+config-scan:
+	$(TRIVY) config --ignorefile /repo/.trivyignore.yaml $(TRIVY_SKIP) --severity HIGH,CRITICAL --exit-code 1 /repo/k8s
+	$(TRIVY) config --ignorefile /repo/.trivyignore.yaml --severity HIGH,CRITICAL --exit-code 1 /repo/docker
+
+# Fixable HIGH and CRITICAL vulnerabilities in the four images, scanned in
+# parallel after one database download. Build the images first.
+image-scan:
+	$(TRIVY) image --download-db-only --no-progress
+	pids=""; for image in $(SCAN_IMAGES); do \
+	  $(TRIVY) image --cache-backend memory --skip-db-update --ignorefile /repo/.trivyignore.yaml \
+	    --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --no-progress $$image & pids="$$pids $$!"; \
+	done; status=0; for pid in $$pids; do wait $$pid || status=1; done; exit $$status
+
+security-scan: secrets-scan config-scan image-scan
 
 lint:
 	$(PYTHON) -m ruff check .

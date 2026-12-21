@@ -15,7 +15,11 @@ from mlflow.entities.model_registry import ModelVersion
 from mlflow.exceptions import MlflowException
 from mlflow.tracking import MlflowClient
 
-from mlops_platform.errors import LifecycleError, NotFoundError
+from mlops_platform.errors import (
+    LifecycleError,
+    NotFoundError,
+    raise_if_tracking_unavailable,
+)
 from mlops_platform.experiments import RunNotFoundError
 from mlops_platform.tracking import tag
 
@@ -82,6 +86,7 @@ def register_run(
     try:
         run = client.get_run(run_id)
     except MlflowException as exc:
+        raise_if_tracking_unavailable(exc)
         raise RunNotFoundError(f"Run '{run_id}' was not found.") from exc
 
     if run.info.status != "FINISHED" or run.data.tags.get(tag("status")) != "finished":
@@ -98,6 +103,7 @@ def register_run(
             model_uri, model_name, tags={tag("source_run_id"): run_id}
         )
     except MlflowException as exc:
+        raise_if_tracking_unavailable(exc)
         raise RegistrationError(
             f"MLflow could not register run '{run_id}' as '{model_name}'."
         ) from exc
@@ -123,6 +129,7 @@ def get_model_version(
     try:
         model_version = client.get_model_version(model_name, version)
     except MlflowException as exc:
+        raise_if_tracking_unavailable(exc)
         raise NotFoundError(
             f"Model '{model_name}' version '{version}' was not found."
         ) from exc
@@ -202,6 +209,7 @@ def resolve_alias(
     try:
         version = client.get_model_version_by_alias(model_name, alias)
     except MlflowException as exc:
+        raise_if_tracking_unavailable(exc)
         raise NotFoundError(f"Model '{model_name}' has no alias '{alias}'.") from exc
     return _details(client, version)
 
@@ -239,6 +247,7 @@ def _require_model(client: MlflowClient, model_name: str) -> Any:
     try:
         return client.get_registered_model(model_name)
     except MlflowException as exc:
+        raise_if_tracking_unavailable(exc)
         raise NotFoundError(f"Registered model '{model_name}' was not found.") from exc
 
 

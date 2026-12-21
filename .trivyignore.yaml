@@ -1,0 +1,29 @@
+# Accepted Trivy findings (MF-077). Each entry says why; see docs/security.md.
+misconfigurations:
+  - id: KSV-0056
+    paths:
+      - "inference/rbac.yaml"
+      - "azure/rendered-check/**"
+      - "k8s/inference/rbac.yaml"
+    statement: >-
+      The deployer must create and update the Services of the inference
+      Deployments it manages. The Role is limited to the mlops namespace and
+      grants nothing on endpoints, NetworkPolicies, or Ingresses.
+# All four are in the upstream kubectl binary in the API image (Go 1.26.11
+# and x/net 0.62). Every current kubectl release (1.36.8, 1.37.4) is built
+# with these versions, so there is no fixed binary to install yet. kubectl
+# only makes outbound calls to the cluster's own API server, so the
+# malicious-server and DNS cases do not apply. Revisit on the next patch.
+vulnerabilities:
+  - id: CVE-2026-97044
+    purls: ["pkg:golang/golang.org/x/net", "pkg:golang/stdlib"]
+    statement: Upstream kubectl dependency; see the note above.
+  - id: CVE-2026-97048
+    purls: ["pkg:golang/stdlib"]
+    statement: Upstream kubectl Go runtime; see the note above.
+  - id: CVE-2026-97049
+    purls: ["pkg:golang/stdlib"]
+    statement: Upstream kubectl Go runtime; see the note above.
+  - id: CVE-2026-97053
+    purls: ["pkg:golang/stdlib"]
+    statement: Upstream kubectl Go runtime; see the note above.

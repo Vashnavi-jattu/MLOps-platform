@@ -3,12 +3,12 @@
 # Runs `uvicorn mlops_platform.api.app:app_from_env`. On AKS it manages
 # inference deployments through the Kubernetes adapter, so it includes a
 # pinned, checksum-verified kubectl that uses the pod's service account.
-FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+FROM python:3.13-slim@sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a252e4d7be36534
 
 ARG TARGETARCH=amd64
-ARG KUBECTL_VERSION=v1.36.1
-ARG KUBECTL_SHA256_amd64=629d3f410e09bf49b64ae7079f7f0bda1191efed311f7d37fdbab0ad5b0ec2b7
-ARG KUBECTL_SHA256_arm64=59f7ee8e477fae658447607dc3c8790ac17a1b016c01c622c12070e969e2d4e7
+ARG KUBECTL_VERSION=v1.36.8
+ARG KUBECTL_SHA256_amd64=ce77dd448bc306a1dee7b5913fa805b2dd1d6039340b8032b17be1b1c0c79f4d
+ARG KUBECTL_SHA256_arm64=3ad73beb978d0457a1f5368c79dd8bbc0b2205bce24ed74c7a14c305bb7b7beb
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -37,6 +37,9 @@ RUN pip install --root-user-action=ignore -r requirements.lock
 COPY pyproject.toml README.md ./
 COPY src ./src
 RUN pip install --root-user-action=ignore --no-deps .
+# pip is not needed at run time and vendors old copies of urllib3 and
+# msgpack that scanners flag (MF-077), so remove it from the final image.
+RUN python -m pip uninstall -y --root-user-action=ignore pip
 
 ARG GIT_SHA=unknown
 LABEL org.opencontainers.image.title="mlops-api" \

@@ -4,7 +4,9 @@ kind: ServiceAccount
 metadata:
   name: prometheus
 ---
-# Read-only discovery of pods and nodes, and cAdvisor via the node proxy.
+# Read-only discovery of pods and nodes, and cAdvisor straight from each
+# kubelet. nodes/metrics is enough for that; nodes/proxy is not granted
+# because it would let Prometheus reach every kubelet API (MF-077).
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -14,7 +16,7 @@ rules:
     resources: ["pods", "nodes", "services", "endpoints"]
     verbs: ["get", "list", "watch"]
   - apiGroups: [""]
-    resources: ["nodes/proxy", "nodes/metrics"]
+    resources: ["nodes/metrics"]
     verbs: ["get"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

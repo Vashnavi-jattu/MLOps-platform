@@ -30,6 +30,7 @@ spec:
             - {name: TARGET, value: "http://mlops-inference.mlops.svc.cluster.local"}
           securityContext:
             allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
             capabilities: {drop: ["ALL"]}
           resources:
             requests: {cpu: 500m, memory: 128Mi}
@@ -37,8 +38,11 @@ spec:
           volumeMounts:
             - {name: scripts, mountPath: /scripts}
             - {name: results, mountPath: /results}
+            - {name: tmp, mountPath: /tmp}
       volumes:
         - name: scripts
           configMap: {name: k6-script}
         - name: results
+          emptyDir: {}
+        - name: tmp
           emptyDir: {}
