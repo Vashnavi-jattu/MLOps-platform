@@ -3,6 +3,7 @@
 ## Start here
 
 - [Project README](../README.md): what MLOPs is and the quick start
+- [Lifecycle demonstration](demo/README.md): one recorded run of the whole lifecycle with screenshots
 - [Architecture](architecture.md): components, data flows, and where each runs
 - [Operations guide](operations.md): configuration, access, releases, backups, upgrades
 - [Troubleshooting](troubleshooting.md): symptoms and fixes

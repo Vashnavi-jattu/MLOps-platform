@@ -1,7 +1,7 @@
 # Use the Python interpreter from the active virtual environment.
 PYTHON ?= python
 
-.PHONY: install data services-up services-down services-logs services-check services-verify docker-train-lock docker-train-build docker-train docker-train-test serving-build serving-test e2e-test kind-up kind-down kind-sample k8s-deploy k8s-test k8s-probe-test k8s-config-test k8s-recovery-test monitoring-up k8s-hpa load-test alert-test autoscale-report canary-split-test canary-test canary-rollback-test drift-test load-test-cluster azure-validate azure-test azure-plan azure-stop azure-start db-test blob-test api-build azure-k8s-check azure-push azure-render azure-deploy web-package secrets-scan config-scan image-scan security-scan docs lint format-check typecheck test check
+.PHONY: install data services-up services-down services-logs services-check services-verify docker-train-lock docker-train-build docker-train docker-train-test serving-build serving-test e2e-test kind-up kind-down kind-sample k8s-deploy k8s-test k8s-probe-test k8s-config-test k8s-recovery-test monitoring-up k8s-hpa load-test alert-test autoscale-report canary-split-test canary-test canary-rollback-test drift-test load-test-cluster azure-validate azure-test azure-plan azure-stop azure-start db-test blob-test api-build azure-k8s-check azure-push azure-render azure-deploy web-package secrets-scan config-scan image-scan security-scan demo quickstart-check docs lint format-check typecheck test check
 
 install:
 	$(PYTHON) -m pip install -e ".[dev]"
@@ -284,6 +284,16 @@ image-scan:
 	done; status=0; for pid in $$pids; do wait $$pid || status=1; done; exit $$status
 
 security-scan: secrets-scan config-scan image-scan
+
+# Record the full lifecycle on the local stack to docs/demo (MF-079). Needs
+# services-up, k8s-deploy, and monitoring-up; see scripts/lifecycle_demo.py.
+demo:
+	kind load docker-image mlops-serving:0.1.0 --name $(KIND_CLUSTER)
+	$(PYTHON) scripts/lifecycle_demo.py
+
+# Follow the README quick start in a fresh clone (MF-080); needs services-up.
+quickstart-check:
+	$(PYTHON) scripts/quickstart_check.py
 
 # Regenerate the CLI and REST API reference in docs/reference (MF-078).
 docs:

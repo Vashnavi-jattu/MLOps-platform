@@ -46,6 +46,10 @@ each linked document.
 The Azure setup is validated with Terraform tests and manifest checks but
 has not yet been applied to a live subscription.
 
+**See it run:** the [lifecycle demonstration](docs/demo/README.md) trains,
+registers, deploys, predicts, canaries, rolls back, and monitors a model on
+the local cluster, with the real metrics and screenshots from that run.
+
 ## Quick start
 
 You need Python 3.11 or newer, Docker, and Git. Node 22 is needed only for

@@ -1,0 +1,741 @@
+
+$ mlops train -c examples/mlops.yaml --seed 42 -o json
+{
+  "session_id": "278a582b6e1f4e70afb37673c773caff",
+  "experiment_id": "3",
+  "dataset_sha256": "90d5fb6bd1630cd4de4b4d28fcf8b4cb92a8f6ab7484605b0799d47386f7dbe1",
+  "runs": [
+    {
+      "run_id": "2191adafd176463893a553573881d208",
+      "model_name": "logistic_regression",
+      "status": "FINISHED",
+      "duration_seconds": 3.467283832957037,
+      "test_metrics": {
+        "precision": 0.803921568627451,
+        "recall": 0.41414141414141414,
+        "f1": 0.5466666666666666,
+        "roc_auc": 0.918792444216173,
+        "confusion_matrix": [
+          [
+            521,
+            10
+          ],
+          [
+            58,
+            41
+          ]
+        ],
+        "support": 630
+      },
+      "validation_metrics": {
+        "precision": 0.7636363636363637,
+        "recall": 0.42424242424242425,
+        "f1": 0.5454545454545454,
+        "roc_auc": 0.9314710190416405,
+        "confusion_matrix": [
+          [
+            518,
+            13
+          ],
+          [
+            57,
+            42
+          ]
+        ],
+        "support": 630
+      },
+      "artifact_uri": "models:/m-b6ae8677e58944d5976b55bc5e5eb509"
+    },
+    {
+      "run_id": "0caecef6505f4ee98286e1f1746e2cc4",
+      "model_name": "random_forest",
+      "status": "FINISHED",
+      "duration_seconds": 3.5166874589631334,
+      "test_metrics": {
+        "precision": 0.8913043478260869,
+        "recall": 0.8282828282828283,
+        "f1": 0.8586387434554974,
+        "roc_auc": 0.9832791188723391,
+        "confusion_matrix": [
+          [
+            521,
+            10
+          ],
+          [
+            17,
+            82
+          ]
+        ],
+        "support": 630
+      },
+      "validation_metrics": {
+        "precision": 0.8913043478260869,
+        "recall": 0.8282828282828283,
+        "f1": 0.8586387434554974,
+        "roc_auc": 0.9841066027506705,
+        "confusion_matrix": [
+          [
+            521,
+            10
+          ],
+          [
+            17,
+            82
+          ]
+        ],
+        "support": 630
+      },
+      "artifact_uri": "models:/m-826115eab4a64825aa484a38721e03ad"
+    }
+  ]
+}
+./venv/lib/python3.13/site-packages/mlflow/types/utils.py:440: UserWarning: Hint: Inferred schema contains integer column(s). Integer columns in Python cannot represent missing values. If your input data contains missing values at inference time, it will be encoded as floats and will cause a schema enforcement error. The best way to avoid this problem is to infer the model schema based on a realistic data sample (training dataset) that includes missing values. Alternatively, you can declare integer columns as doubles (float64) whenever these columns may have missing values. See `Handling Integers With Missing Values <https://www.mlflow.org/docs/latest/models.html#handling-integers-with-missing-values>`_ for more details.
+  warnings.warn(
+2026/12/21 16:40:58 WARNING mlflow.sklearn: Saving scikit-learn models in the pickle or cloudpickle format requires exercising caution because these formats rely on Python's object serialization mechanism, which can execute arbitrary code during deserialization. The recommended safe alternative is the 'skops' format. For more information, see: https://scikit-learn.org/stable/model_persistence.html
+🏃 View run iranian-churn-logistic_regression at: http://localhost:5001/#/experiments/3/runs/2191adafd176463893a553573881d208
+🧪 View experiment at: http://localhost:5001/#/experiments/3
+{"timestamp": "2026-12-21T22:41:01.039Z", "level": "INFO", "logger": "mlops_platform.training", "operation_id": "ad5b851e-1df4-4e54-ac7c-906c19a10356", "message": "Training run finished", "project_name": "iranian-churn"}
+./venv/lib/python3.13/site-packages/mlflow/types/utils.py:440: UserWarning: Hint: Inferred schema contains integer column(s). Integer columns in Python cannot represent missing values. If your input data contains missing values at inference time, it will be encoded as floats and will cause a schema enforcement error. The best way to avoid this problem is to infer the model schema based on a realistic data sample (training dataset) that includes missing values. Alternatively, you can declare integer columns as doubles (float64) whenever these columns may have missing values. See `Handling Integers With Missing Values <https://www.mlflow.org/docs/latest/models.html#handling-integers-with-missing-values>`_ for more details.
+  warnings.warn(
+2026/12/21 16:41:02 WARNING mlflow.sklearn: Saving scikit-learn models in the pickle or cloudpickle format requires exercising caution because these formats rely on Python's object serialization mechanism, which can execute arbitrary code during deserialization. The recommended safe alternative is the 'skops' format. For more information, see: https://scikit-learn.org/stable/model_persistence.html
+🏃 View run iranian-churn-random_forest at: http://localhost:5001/#/experiments/3/runs/0caecef6505f4ee98286e1f1746e2cc4
+🧪 View experiment at: http://localhost:5001/#/experiments/3
+{"timestamp": "2026-12-21T22:41:04.708Z", "level": "INFO", "logger": "mlops_platform.training", "operation_id": "ad5b851e-1df4-4e54-ac7c-906c19a10356", "message": "Training run finished", "project_name": "iranian-churn"}
+
+$ mlops models register 0caecef6505f4ee98286e1f1746e2cc4 -c examples/mlops.yaml -o json
+{
+  "name": "iranian-churn-classifier",
+  "version": "9",
+  "source_run_id": "0caecef6505f4ee98286e1f1746e2cc4",
+  "artifact_uri": "models:/m-826115eab4a64825aa484a38721e03ad",
+  "created_at": "2026-12-21T22:41:06.740Z"
+}
+Registered model 'iranian-churn-classifier' already exists. Creating a new version of this model...
+2026/12/21 16:41:06 INFO mlflow.store.model_registry.abstract_store: Waiting up to 300 seconds for model version to finish creation. Model name: iranian-churn-classifier, version 9
+Created version '9' of model 'iranian-churn-classifier'.
+
+$ mlops models promote iranian-churn-classifier 9 -c examples/mlops.yaml -o json
+{
+  "model_name": "iranian-churn-classifier",
+  "version": "9",
+  "previous_champion": "7",
+  "report": {
+    "candidate_version": "9",
+    "baseline_version": "7",
+    "checks": [
+      {
+        "name": "schema",
+        "passed": true,
+        "reason": "Signature has the 13 features."
+      },
+      {
+        "name": "min:test_f1",
+        "passed": true,
+        "reason": "test_f1 0.8586 >= minimum 0.5000."
+      },
+      {
+        "name": "min:test_roc_auc",
+        "passed": true,
+        "reason": "test_roc_auc 0.9833 >= minimum 0.7500."
+      },
+      {
+        "name": "regression:test_f1",
+        "passed": true,
+        "reason": "test_f1 0.8586 vs baseline v7 0.8586 (drop 0.0000, allowed 0.0200)."
+      },
+      {
+        "name": "regression:test_roc_auc",
+        "passed": true,
+        "reason": "test_roc_auc 0.9833 vs baseline v7 0.9833 (drop 0.0000, allowed 0.0100)."
+      }
+    ]
+  }
+}
+
+$ mlops deploy iranian-churn-classifier 9 -c examples/mlops.yaml --backend kubernetes -o json
+{
+  "id": "998d1cd1e144",
+  "model_name": "iranian-churn-classifier",
+  "model_version": "9",
+  "status": "healthy",
+  "endpoint": "http://127.0.0.1:8100",
+  "container_name": "mlops-998d1cd1e144",
+  "port": 61095,
+  "error": null,
+  "created_at": "2026-12-21T22:41:12Z",
+  "updated_at": "2026-12-21T22:41:23Z",
+  "backend": "kubernetes"
+}
+
+$ mlops predict 998d1cd1e144 --input-file examples/predict.json -o json
+{
+  "predictions": [
+    {
+      "label": 0,
+      "probability": 0.005
+    },
+    {
+      "label": 0,
+      "probability": 0.0
+    }
+  ],
+  "model_name": "iranian-churn-classifier",
+  "model_version": "9",
+  "run_id": "0caecef6505f4ee98286e1f1746e2cc4",
+  "request_id": "22b93cddc0a547eea17eb1c0f9475e78"
+}
+
+$ mlops train -c examples/mlops.yaml --seed 7 -o json
+{
+  "session_id": "f7805428f5284654bdd4f27de10f7426",
+  "experiment_id": "3",
+  "dataset_sha256": "90d5fb6bd1630cd4de4b4d28fcf8b4cb92a8f6ab7484605b0799d47386f7dbe1",
+  "runs": [
+    {
+      "run_id": "1ead8374a3dc422b8b25db215244431c",
+      "model_name": "logistic_regression",
+      "status": "FINISHED",
+      "duration_seconds": 3.569623125018552,
+      "test_metrics": {
+        "precision": 0.7407407407407407,
+        "recall": 0.40404040404040403,
+        "f1": 0.5228758169934641,
+        "roc_auc": 0.9382811162472179,
+        "confusion_matrix": [
+          [
+            517,
+            14
+          ],
+          [
+            59,
+            40
+          ]
+        ],
+        "support": 630
+      },
+      "validation_metrics": {
+        "precision": 0.8461538461538461,
+        "recall": 0.4444444444444444,
+        "f1": 0.5827814569536424,
+        "roc_auc": 0.9266202514790086,
+        "confusion_matrix": [
+          [
+            523,
+            8
+          ],
+          [
+            55,
+            44
+          ]
+        ],
+        "support": 630
+      },
+      "artifact_uri": "models:/m-cda052cba66346afb4e809c71eb625f7"
+    },
+    {
+      "run_id": "34369633e4244ffd974f09c08c7bcafd",
+      "model_name": "random_forest",
+      "status": "FINISHED",
+      "duration_seconds": 3.7918402499635704,
+      "test_metrics": {
+        "precision": 0.8369565217391305,
+        "recall": 0.7777777777777778,
+        "f1": 0.806282722513089,
+        "roc_auc": 0.9840210009701535,
+        "confusion_matrix": [
+          [
+            516,
+            15
+          ],
+          [
+            22,
+            77
+          ]
+        ],
+        "support": 630
+      },
+      "validation_metrics": {
+        "precision": 0.8804347826086957,
+        "recall": 0.8181818181818182,
+        "f1": 0.8481675392670157,
+        "roc_auc": 0.9743194658448895,
+        "confusion_matrix": [
+          [
+            520,
+            11
+          ],
+          [
+            18,
+            81
+          ]
+        ],
+        "support": 630
+      },
+      "artifact_uri": "models:/m-ce636c0dff3841b389bbd02afe663c6b"
+    }
+  ]
+}
+./venv/lib/python3.13/site-packages/mlflow/types/utils.py:440: UserWarning: Hint: Inferred schema contains integer column(s). Integer columns in Python cannot represent missing values. If your input data contains missing values at inference time, it will be encoded as floats and will cause a schema enforcement error. The best way to avoid this problem is to infer the model schema based on a realistic data sample (training dataset) that includes missing values. Alternatively, you can declare integer columns as doubles (float64) whenever these columns may have missing values. See `Handling Integers With Missing Values <https://www.mlflow.org/docs/latest/models.html#handling-integers-with-missing-values>`_ for more details.
+  warnings.warn(
+2026/12/21 16:41:33 WARNING mlflow.sklearn: Saving scikit-learn models in the pickle or cloudpickle format requires exercising caution because these formats rely on Python's object serialization mechanism, which can execute arbitrary code during deserialization. The recommended safe alternative is the 'skops' format. For more information, see: https://scikit-learn.org/stable/model_persistence.html
+🏃 View run iranian-churn-logistic_regression at: http://localhost:5001/#/experiments/3/runs/1ead8374a3dc422b8b25db215244431c
+🧪 View experiment at: http://localhost:5001/#/experiments/3
+{"timestamp": "2026-12-21T22:41:36.503Z", "level": "INFO", "logger": "mlops_platform.training", "operation_id": "9ac0de50-2855-4a5b-8235-2342fc9a0eb5", "message": "Training run finished", "project_name": "iranian-churn"}
+./venv/lib/python3.13/site-packages/mlflow/types/utils.py:440: UserWarning: Hint: Inferred schema contains integer column(s). Integer columns in Python cannot represent missing values. If your input data contains missing values at inference time, it will be encoded as floats and will cause a schema enforcement error. The best way to avoid this problem is to infer the model schema based on a realistic data sample (training dataset) that includes missing values. Alternatively, you can declare integer columns as doubles (float64) whenever these columns may have missing values. See `Handling Integers With Missing Values <https://www.mlflow.org/docs/latest/models.html#handling-integers-with-missing-values>`_ for more details.
+  warnings.warn(
+2026/12/21 16:41:37 WARNING mlflow.sklearn: Saving scikit-learn models in the pickle or cloudpickle format requires exercising caution because these formats rely on Python's object serialization mechanism, which can execute arbitrary code during deserialization. The recommended safe alternative is the 'skops' format. For more information, see: https://scikit-learn.org/stable/model_persistence.html
+🏃 View run iranian-churn-random_forest at: http://localhost:5001/#/experiments/3/runs/34369633e4244ffd974f09c08c7bcafd
+🧪 View experiment at: http://localhost:5001/#/experiments/3
+{"timestamp": "2026-12-21T22:41:40.449Z", "level": "INFO", "logger": "mlops_platform.training", "operation_id": "9ac0de50-2855-4a5b-8235-2342fc9a0eb5", "message": "Training run finished", "project_name": "iranian-churn"}
+
+$ mlops models register 34369633e4244ffd974f09c08c7bcafd -c examples/mlops.yaml -o json
+{
+  "name": "iranian-churn-classifier",
+  "version": "10",
+  "source_run_id": "34369633e4244ffd974f09c08c7bcafd",
+  "artifact_uri": "models:/m-ce636c0dff3841b389bbd02afe663c6b",
+  "created_at": "2026-12-21T22:41:42.434Z"
+}
+Registered model 'iranian-churn-classifier' already exists. Creating a new version of this model...
+2026/12/21 16:41:42 INFO mlflow.store.model_registry.abstract_store: Waiting up to 300 seconds for model version to finish creation. Model name: iranian-churn-classifier, version 10
+Created version '10' of model 'iranian-churn-classifier'.
+
+$ mlops deploy iranian-churn-classifier 10 -c examples/mlops.yaml --backend kubernetes -o json
+{
+  "id": "7d6071b12342",
+  "model_name": "iranian-churn-classifier",
+  "model_version": "10",
+  "status": "healthy",
+  "endpoint": "http://127.0.0.1:8101",
+  "container_name": "mlops-7d6071b12342",
+  "port": 61391,
+  "error": null,
+  "created_at": "2026-12-21T22:41:44Z",
+  "updated_at": "2026-12-21T22:41:55Z",
+  "backend": "kubernetes"
+}
+
+$ ./venv/bin/python scripts/canary_rollout_check.py 998d1cd1e144 7d6071b12342 --window 30 --report docs/demo/canary-promotion.md
+Stage 10%: routing to mlops-7d6071b12342
+  PASS rollout: Rolled out: 2/2 ready, 2 updated.
+  PASS traffic: 24 requests (minimum 10)
+  PASS error_rate: 0.00% 5xx (maximum 2.00%)
+  PASS p95_latency: P95 24 ms (maximum 500 ms)
+Stage 25%: routing to mlops-7d6071b12342
+  PASS rollout: Rolled out: 2/2 ready, 2 updated.
+  PASS traffic: 60 requests (minimum 10)
+  PASS error_rate: 0.00% 5xx (maximum 2.00%)
+  PASS p95_latency: P95 24 ms (maximum 500 ms)
+Stage 50%: routing to mlops-7d6071b12342
+  PASS rollout: Rolled out: 2/2 ready, 2 updated.
+  PASS traffic: 120 requests (minimum 10)
+  PASS error_rate: 0.00% 5xx (maximum 2.00%)
+  PASS p95_latency: P95 25 ms (maximum 500 ms)
+Stage 100%: routing to mlops-7d6071b12342
+  PASS rollout: Rolled out: 2/2 ready, 2 updated.
+  PASS traffic: 240 requests (minimum 10)
+  PASS error_rate: 0.00% 5xx (maximum 2.00%)
+  PASS p95_latency: P95 24 ms (maximum 500 ms)
+Promoted: mlops-7d6071b12342 now serves 100% of gateway traffic.
+# Progressive canary run (MF-062, MF-065)
+
+Recorded 2026-12-21 22:44 UTC on the local kind cluster with `python scripts/canary_rollout_check.py`.
+
+- Canary run `d6dbdde388d6`: champion deployment `998d1cd1e144` (v9), challenger `7d6071b12342` (v10).
+- Policy: stages 10/25/50/100%, 30 s per stage, at most 2% 5xx, P95 at most 500 ms, at least 10 challenger requests.
+- Outcome: **promoted** (expected promoted: PASS).
+- Background traffic: {0: 1, 200: 1320} by HTTP status; responses by model version {'10': 675, '9': 645}.
+
+## Stages
+
+| Stage | Result | Gates |
+| ---: | --- | --- |
+| 10% | pass | ✓ rollout: Rolled out: 2/2 ready, 2 updated.; ✓ traffic: 24 requests (minimum 10); ✓ error_rate: 0.00% 5xx (maximum 2.00%); ✓ p95_latency: P95 24 ms (maximum 500 ms) |
+| 25% | pass | ✓ rollout: Rolled out: 2/2 ready, 2 updated.; ✓ traffic: 60 requests (minimum 10); ✓ error_rate: 0.00% 5xx (maximum 2.00%); ✓ p95_latency: P95 24 ms (maximum 500 ms) |
+| 50% | pass | ✓ rollout: Rolled out: 2/2 ready, 2 updated.; ✓ traffic: 120 requests (minimum 10); ✓ error_rate: 0.00% 5xx (maximum 2.00%); ✓ p95_latency: P95 25 ms (maximum 500 ms) |
+| 100% | pass | ✓ rollout: Rolled out: 2/2 ready, 2 updated.; ✓ traffic: 240 requests (minimum 10); ✓ error_rate: 0.00% 5xx (maximum 2.00%); ✓ p95_latency: P95 24 ms (maximum 500 ms) |
+
+$ ./venv/bin/python scripts/canary_rollout_check.py 7d6071b12342 998d1cd1e144 --fault-error-rate 0.3 --window 30 --report docs/demo/canary-rollback.md
+Stage 10%: routing to mlops-998d1cd1e144
+  PASS rollout: Rolled out: 2/2 ready, 2 updated.
+  PASS traffic: 24 requests (minimum 10)
+  FAIL error_rate: 30.00% 5xx (maximum 2.00%)
+  PASS p95_latency: P95 25 ms (maximum 500 ms)
+Rolling back: Stage 10%: error_rate (30.00% 5xx (maximum 2.00%))
+Rolled back in 11.31 s; champion-only traffic verified.
+# Progressive canary run (MF-062, MF-065)
+
+Recorded 2026-12-21 22:45 UTC on the local kind cluster with `python scripts/canary_rollout_check.py` `--fault-error-rate 0.3`.
+
+- Canary run `49904a03a31e`: champion deployment `7d6071b12342` (v10), challenger `998d1cd1e144` (v9).
+- Policy: stages 10/25/50/100%, 30 s per stage, at most 2% 5xx, P95 at most 500 ms, at least 10 challenger requests.
+- Outcome: **rolled_back** (expected rolled_back: PASS).
+- Failure reason: Stage 10%: error_rate (30.00% 5xx (maximum 2.00%))
+- Recovery: 11.31 s from detection until 20 consecutive gateway predictions came from the champion.
+- Background traffic: {200: 404, 500: 12} by HTTP status; responses by model version {'10': 383, '9': 21}.
+
+## Stages
+
+| Stage | Result | Gates |
+| ---: | --- | --- |
+| 10% | fail | ✓ rollout: Rolled out: 2/2 ready, 2 updated.; ✓ traffic: 24 requests (minimum 10); ✗ error_rate: 30.00% 5xx (maximum 2.00%); ✓ p95_latency: P95 25 ms (maximum 500 ms) |
+
+$ mlops drift check 7d6071b12342 -c examples/mlops.yaml -o json
+{
+  "id": "6c7fde9fba9d",
+  "deployment_id": "7d6071b12342",
+  "model_name": "iranian-churn-classifier",
+  "model_version": "10",
+  "checked_at": "2026-12-21T22:46:01.089Z",
+  "window_hours": 1,
+  "rows": 877,
+  "status": "drift",
+  "features": [
+    {
+      "feature": "Call Failure",
+      "psi": 8.4351,
+      "status": "drift",
+      "live_samples": 877,
+      "kind": "numeric",
+      "reference_proportions": [
+        0.22857142857142856,
+        0.07671957671957672,
+        0.16878306878306878,
+        0.04973544973544974,
+        0.10264550264550265,
+        0.082010582010582,
+        0.10476190476190476,
+        0.10317460317460317,
+        0.0835978835978836
+      ],
+      "live_counts": [
+        0,
+        0,
+        0,
+        0,
+        877,
+        0,
+        0,
+        0,
+        0
+      ],
+      "unseen": 0
+    },
+    {
+      "feature": "Subscription Length",
+      "psi": 7.5154,
+      "status": "drift",
+      "live_samples": 877,
+      "kind": "numeric",
+      "reference_proportions": [
+        0.10687830687830688,
+        0.10952380952380952,
+        0.09947089947089947,
+        0.09206349206349207,
+        0.1328042328042328,
+        0.08677248677248678,
+        0.07354497354497354,
+        0.1455026455026455,
+        0.08412698412698413,
+        0.06931216931216931
+      ],
+      "live_counts": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        877,
+        0,
+        0
+      ],
+      "unseen": 0
+    },
+    {
+      "feature": "Charge Amount",
+      "psi": 3.3036,
+      "status": "drift",
+      "live_samples": 877,
+      "kind": "numeric",
+      "reference_proportions": [
+        0.5693121693121693,
+        0.191005291005291,
+        0.1259259259259259,
+        0.05396825396825397,
+        0.059788359788359786
+      ],
+      "live_counts": [
+        877,
+        0,
+        0,
+        0,
+        0
+      ],
+      "unseen": 0
+    },
+    {
+      "feature": "Seconds of Use",
+      "psi": 8.2831,
+      "status": "drift",
+      "live_samples": 877,
+      "kind": "numeric",
+      "reference_proportions": [
+        0.1,
+        0.10052910052910052,
+        0.09947089947089947,
+        0.1,
+        0.1,
+        0.1,
+        0.1,
+        0.1,
+        0.1,
+        0.1
+      ],
+      "live_counts": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        877,
+        0,
+        0,
+        0
+      ],
+      "unseen": 0
+    },
+    {
+      "feature": "Frequency of use",
+      "psi": 8.3448,
+      "status": "drift",
+      "live_samples": 877,
+      "kind": "numeric",
+      "reference_proportions": [
+        0.10211640211640212,
+        0.09841269841269841,
+        0.10264550264550265,
+        0.10105820105820106,
+        0.09788359788359788,
+        0.10317460317460317,
+        0.09682539682539683,
+        0.1,
+        0.09788359788359788,
+        0.1
+      ],
+      "live_counts": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        877,
+        0,
+        0,
+        0
+      ],
+      "unseen": 0
+    },
+    {
+      "feature": "Frequency of SMS",
+      "psi": 8.245,
+      "status": "drift",
+      "live_samples": 877,
+      "kind": "numeric",
+      "reference_proportions": [
+        0.19417989417989417,
+        0.015873015873015872,
+        0.10687830687830688,
+        0.08306878306878307,
+        0.10052910052910052,
+        0.10634920634920635,
+        0.09576719576719576,
+        0.09735449735449736,
+        0.1,
+        0.1
+      ],
+      "live_counts": [
+        0,
+        0,
+        877,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "unseen": 0
+    },
+    {
+      "feature": "Distinct Called Numbers",
+      "psi": 7.9567,
+      "status": "drift",
+      "live_samples": 877,
+      "kind": "numeric",
+      "reference_proportions": [
+        0.11904761904761904,
+        0.09523809523809523,
+        0.09682539682539683,
+        0.091005291005291,
+        0.11798941798941799,
+        0.09312169312169312,
+        0.1,
+        0.08941798941798942,
+        0.09894179894179894,
+        0.09841269841269841
+      ],
+      "live_counts": [
+        0,
+        0,
+        0,
+        0,
+        877,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "unseen": 0
+    },
+    {
+      "feature": "Age Group",
+      "psi": 4.689,
+      "status": "drift",
+      "live_samples": 877,
+      "kind": "numeric",
+      "reference_proportions": [
+        0.36878306878306877,
+        0.4523809523809524,
+        0.12275132275132275,
+        0.056084656084656084
+      ],
+      "live_counts": [
+        0,
+        877,
+        0,
+        0
+      ],
+      "unseen": 0
+    },
+    {
+      "feature": "Age",
+      "psi": 4.689,
+      "status": "drift",
+      "live_samples": 877,
+      "kind": "numeric",
+      "reference_proportions": [
+        0.36878306878306877,
+        0.4523809523809524,
+        0.12275132275132275,
+        0.056084656084656084
+      ],
+      "live_counts": [
+        0,
+        877,
+        0,
+        0
+      ],
+      "unseen": 0
+    },
+    {
+      "feature": "Customer Value",
+      "psi": 8.2831,
+      "status": "drift",
+      "live_samples": 877,
+      "kind": "numeric",
+      "reference_proportions": [
+        0.1,
+        0.1,
+        0.1,
+        0.1,
+        0.1,
+        0.1,
+        0.1,
+        0.1,
+        0.1,
+        0.1
+      ],
+      "live_counts": [
+        0,
+        0,
+        0,
+        0,
+        877,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "unseen": 0
+    },
+    {
+      "feature": "Complains",
+      "psi": 0.5068,
+      "status": "drift",
+      "live_samples": 877,
+      "kind": "categorical",
+      "reference_proportions": [
+        0.9243386243386243,
+        0.07566137566137567
+      ],
+      "live_counts": [
+        877,
+        0
+      ],
+      "unseen": 0
+    },
+    {
+      "feature": "Tariff Plan",
+      "psi": 0.5399,
+      "status": "drift",
+      "live_samples": 877,
+      "kind": "categorical",
+      "reference_proportions": [
+        0.9201058201058201,
+        0.07989417989417989
+      ],
+      "live_counts": [
+        877,
+        0
+      ],
+      "unseen": 0
+    },
+    {
+      "feature": "Status",
+      "psi": 2.0296,
+      "status": "drift",
+      "live_samples": 877,
+      "kind": "categorical",
+      "reference_proportions": [
+        0.7497354497354497,
+        0.25026455026455025
+      ],
+      "live_counts": [
+        877,
+        0
+      ],
+      "unseen": 0
+    }
+  ],
+  "reference": {
+    "run_id": "34369633e4244ffd974f09c08c7bcafd",
+    "dataset": {
+      "sha256": "90d5fb6bd1630cd4de4b4d28fcf8b4cb92a8f6ab7484605b0799d47386f7dbe1",
+      "rows": 1890,
+      "split": "train"
+    },
+    "created_at": "2026-12-21T22:41:40Z",
+    "thresholds": {
+      "warning_psi": 0.1,
+      "drift_psi": 0.25,
+      "min_samples": 100
+    }
+  }
+}

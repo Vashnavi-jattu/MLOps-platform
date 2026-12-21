@@ -1,10 +1,10 @@
 {
   "instances": [
     {
-      "Call  Failure": 8,
+      "Call Failure": 8,
       "Complains": 0,
-      "Subscription  Length": 38,
-      "Charge  Amount": 0,
+      "Subscription Length": 38,
+      "Charge Amount": 0,
       "Seconds of Use": 4370,
       "Frequency of use": 71,
       "Frequency of SMS": 5,
@@ -16,10 +16,10 @@
       "Customer Value": 197.64
     },
     {
-      "Call  Failure": 11,
+      "Call Failure": 11,
       "Complains": 0,
-      "Subscription  Length": 38,
-      "Charge  Amount": 1,
+      "Subscription Length": 38,
+      "Charge Amount": 1,
       "Seconds of Use": 3775,
       "Frequency of use": 82,
       "Frequency of SMS": 32,

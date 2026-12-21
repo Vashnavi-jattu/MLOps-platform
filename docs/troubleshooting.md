@@ -46,8 +46,9 @@ usually shows that MLflow was unreachable from the pod (it uses
 
 **`422` from `/predict`.** Each instance must have exactly the model's
 input columns with the right types. The `details` list names each bad field.
-The example dataset's column names contain double spaces, such as
-`Call  Failure`; copy them from [`examples/predict.json`](../examples/predict.json).
+Column names are the dataset's headers with repeated spaces collapsed, so
+the CSV's `Call  Failure` is `Call Failure`; copy them from
+[`examples/predict.json`](../examples/predict.json).
 
 **`413 payload_too_large`.** Requests are limited to 1000 instances and
 2 MiB on the inference service and 1 MiB on the control API. Split the
