@@ -53,6 +53,7 @@ from mlops_platform.errors import (
     ServiceUnavailableError,
 )
 from mlops_platform.experiments import get_run_details, list_runs
+from mlops_platform.http_security import HardeningMiddleware
 from mlops_platform.projects import (
     create_project,
     get_project,
@@ -84,20 +85,31 @@ class ApiSettings:
     auth_enabled: bool = True
     # Let anyone read (GET) without a token, e.g. for a public demo.
     public_read: bool = False
+    # Folders that project configs and datasets must live in (MF-076).
+    # None means unrestricted; from_env defaults to the projects folder and
+    # the working directory.
+    allowed_roots: list[Path] | None = None
+    # Largest request body the API accepts (MF-076).
+    max_body_bytes: int = 1_048_576
 
     @classmethod
     def from_env(cls) -> "ApiSettings":
         defaults = cls()
         origins = os.environ.get("MLOPS_CORS_ORIGINS")
+        projects_dir = Path(os.environ.get("MLOPS_PROJECTS_DIR", defaults.projects_dir))
+        roots = os.environ.get("MLOPS_ALLOWED_ROOTS")
         return cls(
             tracking_uri=os.environ.get("MLOPS_TRACKING_URI", defaults.tracking_uri),
             store_path=Path(os.environ.get("MLOPS_STORE_PATH", defaults.store_path)),
-            projects_dir=Path(
-                os.environ.get("MLOPS_PROJECTS_DIR", defaults.projects_dir)
-            ),
+            projects_dir=projects_dir,
             cors_origins=origins.split(",") if origins else defaults.cors_origins,
             auth_enabled=os.environ.get("MLOPS_AUTH", "enabled").lower() != "disabled",
             public_read=os.environ.get("MLOPS_PUBLIC_READ", "false").lower() == "true",
+            allowed_roots=(
+                [Path(p) for p in roots.split(os.pathsep) if p]
+                if roots
+                else [projects_dir, Path.cwd()]
+            ),
         )
 
 
@@ -390,9 +402,13 @@ def create_api(
         if (body.config is None) == (body.config_path is None):
             raise ConfigurationError("Give exactly one of 'config' or 'config_path'.")
         if body.config is not None:
-            project = create_project(store, settings.projects_dir, body.config)
+            project = create_project(
+                store, settings.projects_dir, body.config, settings.allowed_roots
+            )
         else:
-            project = register_project(store, str(body.config_path))
+            project = register_project(
+                store, str(body.config_path), settings.allowed_roots
+            )
         return project_summary(project.record.id)
 
     @router.get("/projects/{project_id}", tags=["projects"])
@@ -648,6 +664,17 @@ def create_api(
 
     app.include_router(public)
     app.include_router(router)
+    if not settings.auth_enabled:
+        logger.warning(
+            "MLOPS_AUTH=disabled: every caller is treated as an admin. "
+            "Use this only on a machine nobody else can reach."
+        )
+    # Added last so it wraps everything, including CORS and the audit log.
+    app.add_middleware(
+        HardeningMiddleware,
+        max_body_bytes=settings.max_body_bytes,
+        no_store_prefix="/api/v1/",
+    )
     return app
 
 

@@ -176,6 +176,8 @@ spec:
             - {name: MLOPS_DATABASE_PASSWORD_FILE, value: /mnt/secrets/postgres-password}
             - {name: MLOPS_TRACKING_URI, value: "http://mlflow.mlops-system.svc.cluster.local:5000"}
             - {name: MLOPS_PROJECTS_DIR, value: /tmp/projects}
+            # Projects and datasets may only come from here, never /mnt/secrets.
+            - {name: MLOPS_ALLOWED_ROOTS, value: /tmp/projects}
             - {name: MLOPS_CORS_ORIGINS, value: "${DASHBOARD_URL}"}
             # Read-only public demo: anyone can read; writes need a token.
             - {name: MLOPS_PUBLIC_READ, value: "true"}

@@ -6,6 +6,7 @@ directory) or by registering an existing ``mlops.yaml`` on disk.
 """
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -23,10 +24,32 @@ class Project:
     config: ProjectConfig
 
 
+def ensure_allowed_path(
+    path: Path, allowed_roots: Sequence[Path] | None, what: str
+) -> None:
+    """Refuse paths outside ``allowed_roots`` (MF-076).
+
+    The control API runs with secrets mounted on disk, so letting a caller
+    point a project or dataset at any file would let an operator read files
+    the API can see. ``None`` means no restriction (local CLI use).
+    Symlinks are resolved first, so a link cannot escape a root.
+    """
+    if allowed_roots is None:
+        return
+    resolved = Path(path).expanduser().resolve()
+    for root in allowed_roots:
+        if resolved.is_relative_to(Path(root).expanduser().resolve()):
+            return
+    raise ConfigurationError(
+        f"The {what} must be inside one of the allowed folders (MLOPS_ALLOWED_ROOTS)."
+    )
+
+
 def create_project(
     store: PlatformStore,
     projects_dir: Path,
     config: dict[str, Any],
+    allowed_roots: Sequence[Path] | None = None,
 ) -> Project:
     """Validate a config document, save it as mlops.yaml, and record it.
 
@@ -48,6 +71,7 @@ def create_project(
     path.write_text(yaml.safe_dump(config, sort_keys=False), "utf-8")
     try:
         validated = load_config(path)
+        ensure_allowed_path(validated.dataset.path, allowed_roots, "dataset path")
         record = store.add_project(
             name, str(path.resolve()), validated.project.description or ""
         )
@@ -57,10 +81,16 @@ def create_project(
     return Project(record, validated)
 
 
-def register_project(store: PlatformStore, config_path: str | Path) -> Project:
+def register_project(
+    store: PlatformStore,
+    config_path: str | Path,
+    allowed_roots: Sequence[Path] | None = None,
+) -> Project:
     """Record an existing mlops.yaml as a project."""
     path = Path(config_path).expanduser().resolve()
+    ensure_allowed_path(path, allowed_roots, "config path")
     config = load_config(path)
+    ensure_allowed_path(config.dataset.path, allowed_roots, "dataset path")
     record = store.add_project(
         config.project.name, str(path), config.project.description or ""
     )

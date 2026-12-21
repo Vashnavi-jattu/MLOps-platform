@@ -30,6 +30,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, create_model
 
 from mlops_platform import __version__
 from mlops_platform.errors import MLOPsError
+from mlops_platform.http_security import HardeningMiddleware
 from mlops_platform.serving.aggregates import InputAggregates
 from mlops_platform.serving.metrics import ServiceMetrics
 from mlops_platform.serving.metrics import install as install_metrics
@@ -267,6 +268,8 @@ def create_app(loader: Callable[[], LoadedModel] | None = None) -> FastAPI:
             request_id=request_id,
         )
 
+    # 1000 instances of the churn schema are well under 2 MiB (MF-076).
+    app.add_middleware(HardeningMiddleware, max_body_bytes=2 * 1024 * 1024)
     return app
 
 

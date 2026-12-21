@@ -41,7 +41,7 @@ def store(request, tmp_path):
 
 
 def test_migrations_reach_head_and_records_round_trip(store):
-    assert store.db.current_revision() == "0001"
+    assert store.db.current_revision() == "0002"
     project = store.add_project("p1", "/x/mlops.yaml", "it's quoted?")
     assert store.get_project("p1") == project  # '?' inside a value is data
     with pytest.raises(ConflictError):
@@ -110,7 +110,7 @@ def test_legacy_sqlite_database_is_upgraded_in_place(tmp_path):
 
     database = Database(f"sqlite:///{path}")
 
-    assert database.current_revision() == "0001"
+    assert database.current_revision() == "0002"
     with database.transaction() as db:
         assert db.execute("SELECT id FROM projects").fetchone() == {"id": "kept"}
         row = db.execute(
@@ -195,7 +195,7 @@ def test_backup_and_restore_keep_records_and_schema(store):
     url = POSTGRES.rsplit("/", 1)[0] + f"/{target}"
     restored = PlatformStore(url=url)
     try:
-        assert restored.db.current_revision() == "0001"
+        assert restored.db.current_revision() == "0002"
         assert restored.get_project("backed-up").description == "survives restore"
     finally:
         from mlops_platform import store as store_module

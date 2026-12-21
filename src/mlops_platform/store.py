@@ -280,13 +280,16 @@ class PlatformStore:
 
     # --------------------------------------------------------- API tokens
 
-    def add_token(self, name: str, role: str, token_hash: str) -> None:
+    def add_token(
+        self, name: str, role: str, token_hash: str, expires_at: str | None = None
+    ) -> None:
         try:
             with self._tx() as db:
                 db.execute(
-                    "INSERT INTO api_tokens (name, role, token_hash, created_at) "
-                    "VALUES (?, ?, ?, ?)",
-                    (name, role, token_hash, utc_now()),
+                    "INSERT INTO api_tokens "
+                    "(name, role, token_hash, created_at, expires_at) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (name, role, token_hash, utc_now(), expires_at),
                 )
         except IntegrityError as exc:
             raise ConflictError(f"A token named '{name}' already exists.") from exc
@@ -294,7 +297,9 @@ class PlatformStore:
     def active_tokens(self) -> list[dict[str, Any]]:
         with self._tx() as db:
             rows = db.execute(
-                "SELECT name, role, token_hash FROM api_tokens WHERE revoked_at IS NULL"
+                "SELECT name, role, token_hash FROM api_tokens "
+                "WHERE revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)",
+                (utc_now(),),
             ).fetchall()
         return [dict(row) for row in rows]
 
@@ -302,7 +307,8 @@ class PlatformStore:
         """Token names and roles; hashes are never returned."""
         with self._tx() as db:
             rows = db.execute(
-                "SELECT name, role, created_at, revoked_at FROM api_tokens ORDER BY name"
+                "SELECT name, role, created_at, expires_at, revoked_at FROM api_tokens "
+                "ORDER BY name"
             ).fetchall()
         return [dict(row) for row in rows]
 

@@ -815,6 +815,9 @@ app.add_typer(auth_app, name="auth")
 def auth_create_token(
     name: Annotated[str, typer.Argument(help="A unique name for the token's owner.")],
     role: Annotated[str, typer.Option(help="viewer, operator, or admin.")] = "viewer",
+    expires_days: Annotated[
+        int, typer.Option(min=0, help="Days until the token expires; 0 = never.")
+    ] = 90,
 ) -> None:
     """Create an API token. It is printed once; store it somewhere safe."""
     from mlops_platform.auth import ROLES, create_token
@@ -823,15 +826,20 @@ def auth_create_token(
     with _cli_operation():
         if role not in ROLES:
             raise MLOPsError(f"--role must be one of: {', '.join(ROLES)}.")
-        token = create_token(PlatformStore(), name, role)
-        typer.echo(f"Created {role} token '{name}'. It will not be shown again:")
+        token = create_token(PlatformStore(), name, role, expires_days)
+        lifetime = (
+            f"expires in {expires_days} days" if expires_days else "never expires"
+        )
+        typer.echo(
+            f"Created {role} token '{name}' ({lifetime}). It will not be shown again:"
+        )
         typer.echo(token)
 
 
 @auth_app.command("list-tokens")
 def auth_list_tokens(output: OutputOption = OutputFormat.text) -> None:
-    """List token names, roles, and whether they are revoked."""
-    from mlops_platform.store import PlatformStore
+    """List token names, roles, expiry, and whether they are revoked."""
+    from mlops_platform.store import PlatformStore, utc_now
 
     with _cli_operation():
         tokens = PlatformStore().list_tokens()
@@ -840,11 +848,14 @@ def auth_list_tokens(output: OutputOption = OutputFormat.text) -> None:
             if not tokens:
                 typer.echo("No tokens yet. Create one with: mlops auth create-token")
             for token in tokens:
-                state = (
-                    f"revoked {token['revoked_at']}"
-                    if token["revoked_at"]
-                    else "active"
-                )
+                if token["revoked_at"]:
+                    state = f"revoked {token['revoked_at']}"
+                elif token["expires_at"] and token["expires_at"] <= utc_now():
+                    state = f"expired {token['expires_at']}"
+                elif token["expires_at"]:
+                    state = f"active, expires {token['expires_at']}"
+                else:
+                    state = "active, never expires"
                 typer.echo(f"{token['name']:20} {token['role']:9} {state}")
 
         _emit(output, tokens, render)
