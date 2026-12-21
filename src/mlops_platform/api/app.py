@@ -289,7 +289,7 @@ def create_api(
         store,
         deployments,
         settings.tracking_uri,
-        os.environ.get("MLOPS_SERVING_IMAGE", "mlops-serving:0.1.0"),
+        os.environ.get("MLOPS_SERVING_IMAGE", "mlops-serving:1.0.0"),
     )
 
     @app.exception_handler(MLOPsError)

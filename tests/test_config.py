@@ -97,4 +97,4 @@ def test_cli_hides_unexpected_exception_text(monkeypatch, capsys):
 
 def test_cli_version_option(capsys):
     assert main(["--version"]) == 0
-    assert "mlops 0.1.0" in capsys.readouterr().out
+    assert "mlops 1.0.0" in capsys.readouterr().out

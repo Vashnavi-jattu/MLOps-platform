@@ -34,7 +34,7 @@ class InProcessBackend:
         return StartedDeployment(f"fake-{spec.deployment_id}", endpoint)
 
     def resolve_image(self, image):
-        name = image or "mlops-serving:0.1.0"
+        name = image or "mlops-serving:1.0.0"
         digest = "sha256:" + "ab" * 32
         return ResolvedImage(digest, f"{name.split(':')[0]}@{digest}")
 

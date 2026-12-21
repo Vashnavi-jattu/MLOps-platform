@@ -75,7 +75,7 @@ class DeploymentBackend(Protocol):
 class DockerSettings:
     """Where deployments run. Defaults match docker-compose.yml."""
 
-    image: str = "mlops-serving:0.1.0"
+    image: str = "mlops-serving:1.0.0"
     network: str = "mlops_default"
     # The tracking URI as seen from inside the deployment container.
     tracking_uri: str = "http://mlflow:5000"

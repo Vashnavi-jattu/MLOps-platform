@@ -1124,7 +1124,7 @@ def releases_rollback(
             service.store,
             service,
             config.tracking.tracking_uri,
-            os.environ.get("MLOPS_SERVING_IMAGE", "mlops-serving:0.1.0"),
+            os.environ.get("MLOPS_SERVING_IMAGE", "mlops-serving:1.0.0"),
         )
         actor = Principal(f"cli:{getpass.getuser()}", "admin")
         status_code = 500

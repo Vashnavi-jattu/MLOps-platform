@@ -78,7 +78,7 @@ def pod(waiting=None, image_id=f"ghcr.io/acme/mlops-serving@{DIGEST}", ready=Tru
 def test_registry_detection():
     assert _is_registry_reference(REGISTRY_IMAGE)
     assert _is_registry_reference("localhost/mlops-serving:1")
-    assert not _is_registry_reference("mlops-serving:0.1.0")
+    assert not _is_registry_reference("mlops-serving:1.0.0")
     assert not _is_registry_reference("mlops-serving@" + DIGEST)
 
 

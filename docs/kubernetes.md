@@ -28,7 +28,7 @@ make k8s-deploy MODEL=iranian-churn-classifier VERSION=1
 make k8s-test MODEL=iranian-churn-classifier VERSION=1
 ```
 
-`k8s-deploy` builds `mlops-serving:0.1.0`, loads it into kind, applies
+`k8s-deploy` builds `mlops-serving:1.0.0`, loads it into kind, applies
 [`k8s/inference`](../k8s/inference) with kustomize, sets the
 model in the `mlops-inference` ConfigMap, and waits for the rollout.
 `k8s-test` runs `scripts/smoke_test.py` against `http://localhost:8091`.

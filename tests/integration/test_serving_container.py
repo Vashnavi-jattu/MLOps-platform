@@ -31,7 +31,7 @@ pytestmark = [
 
 REPO = Path(__file__).resolve().parents[2]
 CONFIG = REPO / "examples" / "mlops.yaml"
-IMAGE = "mlops-serving:0.1.0"
+IMAGE = "mlops-serving:1.0.0"
 NETWORK = "mlops_default"
 HOST_URI = "http://localhost:5001"
 

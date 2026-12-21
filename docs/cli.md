@@ -39,7 +39,7 @@ mlops models promote churn-project-classifier 1 -c churn-project/mlops.yaml
 | `mlops models show NAME [VERSION \| --alias ALIAS] [-c CONFIG] [-o json]` | Shows one version, the version behind an alias, or every version, with source run, dataset SHA256, Git SHA, and metrics. |
 | `mlops models register RUN_ID [--name NAME] [-c CONFIG] [-o json]` | Registers a finished run's model as a new version (name defaults to `registry.model_name`). |
 | `mlops serve NAME (--version V \| --alias A) [--port 8080]` | Runs the inference API in the foreground for one pinned version. |
-| `mlops deploy NAME VERSION [-c CONFIG] [--port P] [--no-wait] [-o json]` | Starts an inference container (`mlops-serving:0.1.0`, built with `make serving-build`) on the Compose network and waits until `/ready` is healthy. |
+| `mlops deploy NAME VERSION [-c CONFIG] [--port P] [--no-wait] [-o json]` | Starts an inference container (`mlops-serving:1.0.0`, built with `make serving-build`) on the Compose network and waits until `/ready` is healthy. |
 | `mlops deployments status [ID] [-o json]` | Lists deployments with status refreshed from Docker and `/ready` (`starting`, `healthy`, `failed`, `stopped`). |
 | `mlops deployments stop ID [-o json]` | Removes the deployment's container. |
 | `mlops predict ID (--input JSON \| --input-file PATH) [-o json]` | Sends `{"instances": [...]}` (or a bare list) to a healthy deployment and prints labels and probabilities; field errors from the service are listed. |

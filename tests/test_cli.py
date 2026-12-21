@@ -51,7 +51,7 @@ def test_init_creates_valid_project_files(tmp_path, capsys):
     ast.parse(train_source)
     assert "run_training" in train_source
     requirements = (target / "requirements.txt").read_text()
-    assert "mlops-platform==0.1.0" in requirements
+    assert "mlops-platform==1.0.0" in requirements
     assert "scikit-learn==" in requirements
 
 

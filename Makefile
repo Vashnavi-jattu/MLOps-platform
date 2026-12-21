@@ -52,7 +52,7 @@ docker-train-test: docker-train-build
 
 # Build the reusable inference image (MF-034).
 serving-build:
-	docker build --load -f docker/serving/Dockerfile --build-arg GIT_SHA=$$(git rev-parse HEAD) -t mlops-serving:0.1.0 .
+	docker build --load -f docker/serving/Dockerfile --build-arg GIT_SHA=$$(git rev-parse HEAD) -t mlops-serving:1.0.0 .
 
 # Container checks for the inference image (needs the Compose stack and a
 # registered model; see tests/integration/test_serving_container.py).
@@ -84,7 +84,7 @@ kind-sample: kind-up
 
 # Serve a registered model version from Kubernetes on http://localhost:8091.
 k8s-deploy: kind-up serving-build
-	kind load docker-image mlops-serving:0.1.0 --name $(KIND_CLUSTER)
+	kind load docker-image mlops-serving:1.0.0 --name $(KIND_CLUSTER)
 	test -f k8s/inference/secrets.env || cp k8s/inference/secrets.env.example k8s/inference/secrets.env
 	kubectl --context kind-$(KIND_CLUSTER) apply -k k8s/inference
 	kubectl --context kind-$(KIND_CLUSTER) -n mlops patch configmap mlops-inference --type merge -p '{"data":{"MLOPS_MODEL_NAME":"$(MODEL)","MLOPS_MODEL_VERSION":"$(VERSION)"}}'
@@ -211,7 +211,7 @@ blob-test:
 
 # ------------------------------------------------- AKS and dashboard (MF-072, MF-074)
 api-build:
-	docker build --load -f docker/api/Dockerfile --build-arg GIT_SHA=$$(git rev-parse HEAD) -t mlops-api:0.1.0 .
+	docker build --load -f docker/api/Dockerfile --build-arg GIT_SHA=$$(git rev-parse HEAD) -t mlops-api:1.0.0 .
 
 KUBECONFORM = docker run --rm -v "$(CURDIR)/k8s/azure/rendered-check:/m:ro" ghcr.io/yannh/kubeconform:v0.8.0
 ZERO_DIGEST = sha256:0000000000000000000000000000000000000000000000000000000000000000
@@ -262,7 +262,7 @@ web-package:
 
 TRIVY = docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$(CURDIR)":/repo:ro -v mlops-trivy-cache:/root/.cache aquasec/trivy:0.77.0
 GITLEAKS = docker run --rm -v "$(CURDIR)":/repo:ro ghcr.io/gitleaks/gitleaks:v8.28.0
-SCAN_IMAGES = mlops-serving:0.1.0 mlops-api:0.1.0 mlops-trainer:0.1.0 mlops-mlflow:3.18.0
+SCAN_IMAGES = mlops-serving:1.0.0 mlops-api:1.0.0 mlops-trainer:1.0.0 mlops-mlflow:3.18.0
 TRIVY_SKIP = --skip-dirs /repo/k8s/azure/rendered --skip-dirs /repo/k8s/azure/rendered-check
 
 # Committed secrets anywhere in Git history.
@@ -288,7 +288,7 @@ security-scan: secrets-scan config-scan image-scan
 # Record the full lifecycle on the local stack to docs/demo (MF-079). Needs
 # services-up, k8s-deploy, and monitoring-up; see scripts/lifecycle_demo.py.
 demo:
-	kind load docker-image mlops-serving:0.1.0 --name $(KIND_CLUSTER)
+	kind load docker-image mlops-serving:1.0.0 --name $(KIND_CLUSTER)
 	$(PYTHON) scripts/lifecycle_demo.py
 
 # Follow the README quick start in a fresh clone (MF-080); needs services-up.

@@ -106,7 +106,7 @@ services:
       args:
         GIT_SHA: ${GIT_SHA:-unknown}
         GIT_DIRTY: ${GIT_DIRTY:-unknown}
-    image: mlops-trainer:0.1.0
+    image: mlops-trainer:1.0.0
     depends_on:
       mlflow:
         condition: service_healthy

@@ -12,7 +12,7 @@ from mlops_platform.cli import main
 class PackageImportTests(unittest.TestCase):
     def test_package_imports_with_version(self) -> None:
         # Importing the package should expose its initial version constant.
-        self.assertEqual(mlops_platform.__version__, "0.1.0")
+        self.assertEqual(mlops_platform.__version__, "1.0.0")
 
     def test_cli_entry_point_shows_help_without_commands(self) -> None:
         # Capture output so this test can check help without cluttering the console.

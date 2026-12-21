@@ -2,7 +2,7 @@
 
 # REST API reference
 
-Control API version 0.1.0, generated from the code. The machine-readable schema is [`openapi.json`](openapi.json); a running API also serves it at `/openapi.json` with interactive docs at `/docs`.
+Control API version 1.0.0, generated from the code. The machine-readable schema is [`openapi.json`](openapi.json); a running API also serves it at `/openapi.json` with interactive docs at `/docs`.
 
 Send `Authorization: Bearer <token>`; create tokens with `mlops auth create-token`. Errors use one shape: `{"error": {"code", "message", "request_id", "details"?}}`. Long-running actions return 202 with an `operation_id`; poll `GET /api/v1/operations/{id}`.
 

@@ -51,7 +51,7 @@ class KubernetesSettings:
     namespace: str = "mlops"
     # The tracking server as seen from pods (Docker Desktop host alias).
     tracking_uri: str = "http://host.docker.internal:5001"
-    image: str = "mlops-serving:0.1.0"
+    image: str = "mlops-serving:1.0.0"
     # Local images are loaded into this kind cluster; empty to skip.
     kind_cluster: str = "mlops"
     node_ports: tuple[int, ...] = tuple(range(30100, 30110))
