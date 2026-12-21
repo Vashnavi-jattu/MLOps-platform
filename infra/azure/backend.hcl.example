@@ -1,0 +1,6 @@
+# Copy to backend.hcl (gitignored). See docs/azure-deployment.md.
+resource_group_name  = "rg-mlops-tfstate"
+storage_account_name = "REPLACE_ME"
+container_name       = "tfstate"
+key                  = "mlops.tfstate"
+use_azuread_auth     = true

@@ -1,6 +1,8 @@
 # Azure deployment and cost architecture (MF-070)
 
-This is the design for the hosted release (MF-071 onward). Nothing here is
+This is the design for the hosted release (MF-071 onward). The Terraform is
+in [`infra/azure`](../infra/azure), and
+[`azure-deployment.md`](azure-deployment.md) explains how to use it. Nothing is
 deployed yet. Prices are USD retail list prices for **Canada Central**,
 read from the public [Azure Retail Prices API](https://prices.azure.com/api/retail/prices)
 on 2026-12-05. They exclude tax, discounts, credits, and data transfer.
@@ -33,7 +35,6 @@ flowchart LR
     aks -->|Key Vault CSI driver| kv[(Key Vault)]
     aks --> logs[Log Analytics]
     gh[GitHub Actions] -->|OIDC federated identity| acr
-    gh -->|OIDC| aks
 ```
 
 ## Components
@@ -68,7 +69,8 @@ flowchart LR
 
 - **Identity:** AKS workload identity for pods that reach Azure (MLflow to
   Blob Storage, Key Vault CSI); no storage keys in pods. GitHub Actions
-  deploys through OIDC with a role limited to the resource group.
+  signs in through OIDC and can only push images; an operator deploys them,
+  because the AKS API server accepts operator addresses only.
 - **Access:** the control API keeps its token roles (MF-042); Microsoft
   Entra ID sign-in for the dashboard is a later improvement. Kubernetes RBAC
   as in MF-051 (deployer account limited to the `mlops` namespace).

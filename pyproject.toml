@@ -22,7 +22,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["httpx", "mypy", "pandas-stubs", "pre-commit", "pytest", "ruff", "types-PyYAML"]
+dev = ["httpx", "mypy", "pandas-stubs", "pre-commit", "pytest", "pytest-xdist", "ruff", "types-PyYAML"]
 
 [project.scripts]
 mlops = "mlops_platform.cli:main"
@@ -57,4 +57,6 @@ ignore_missing_imports = true
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = ["docker: needs Docker and the Compose stack (set MLOPS_DOCKER_TESTS=1)"]
-addopts = "-ra"
+# Test files run in parallel; each file stays on one worker so its fixtures
+# are shared.
+addopts = "-ra -n auto --maxprocesses=6 --dist loadscope"

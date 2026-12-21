@@ -1,7 +1,7 @@
 # Use the Python interpreter from the active virtual environment.
 PYTHON ?= python
 
-.PHONY: install data services-up services-down services-logs services-check services-verify docker-train-lock docker-train-build docker-train docker-train-test serving-build serving-test e2e-test kind-up kind-down kind-sample k8s-deploy k8s-test k8s-probe-test k8s-config-test k8s-recovery-test monitoring-up k8s-hpa load-test alert-test autoscale-report canary-split-test canary-test canary-rollback-test drift-test load-test-cluster lint format-check typecheck test check
+.PHONY: install data services-up services-down services-logs services-check services-verify docker-train-lock docker-train-build docker-train docker-train-test serving-build serving-test e2e-test kind-up kind-down kind-sample k8s-deploy k8s-test k8s-probe-test k8s-config-test k8s-recovery-test monitoring-up k8s-hpa load-test alert-test autoscale-report canary-split-test canary-test canary-rollback-test drift-test load-test-cluster azure-validate azure-test azure-plan azure-stop azure-start lint format-check typecheck test check
 
 install:
 	$(PYTHON) -m pip install -e ".[dev]"
@@ -163,6 +163,34 @@ k8s-recovery-test:
 # Controlled probe failures (MF-050); restores the deployment afterwards.
 k8s-probe-test:
 	$(PYTHON) scripts/k8s_probe_check.py --context kind-$(KIND_CLUSTER)
+
+# ---------------------------------------------------------- Azure (MF-071)
+# Terraform runs in its pinned container for checks that need no account.
+TERRAFORM = docker run --rm -v "$(CURDIR)/infra/azure:/w" -w /w hashicorp/terraform:1.17.3
+AZURE_RG ?= rg-mlops
+
+azure-validate:
+	$(TERRAFORM) init -backend=false -input=false
+	$(TERRAFORM) fmt -check -recursive
+	$(TERRAFORM) validate
+
+# Plans against a mocked provider and checks the security settings.
+azure-test: azure-validate
+	$(TERRAFORM) test
+
+# Real plan: needs a local terraform and `az login` (docs/azure-deployment.md).
+azure-plan:
+	cd infra/azure && terraform init -backend-config=backend.hcl && terraform plan -out=mlops.tfplan
+
+# Stop or start the parts billed by the hour. Storage, the registry, the
+# public IP, and the App Service plan are still billed while stopped.
+azure-stop:
+	az aks stop --resource-group $(AZURE_RG) --name aks-mlops
+	az postgres flexible-server stop --resource-group $(AZURE_RG) --name $$(cd infra/azure && terraform output -raw postgres_server_name)
+
+azure-start:
+	az postgres flexible-server start --resource-group $(AZURE_RG) --name $$(cd infra/azure && terraform output -raw postgres_server_name)
+	az aks start --resource-group $(AZURE_RG) --name aks-mlops
 
 lint:
 	$(PYTHON) -m ruff check .

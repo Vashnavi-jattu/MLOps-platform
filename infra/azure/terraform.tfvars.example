@@ -1,0 +1,6 @@
+# Copy to terraform.tfvars (gitignored) and fill in.
+subscription_id     = "00000000-0000-0000-0000-000000000000"
+operator_ip_ranges  = ["203.0.113.7/32"] # your public IP: curl -s https://api.ipify.org
+api_url             = "https://api.example.com/api/v1"
+budget_alert_emails = ["you@example.com"]
+budget_start_date   = "2027-01-01T00:00:00Z" # first day of the current month

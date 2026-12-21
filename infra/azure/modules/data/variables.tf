@@ -1,0 +1,14 @@
+variable "resource_group_name" { type = string }
+variable "location" { type = string }
+variable "tags" { type = map(string) }
+variable "name" { type = string }
+variable "unique_name" { type = string }
+variable "tenant_id" { type = string }
+variable "operator_object_id" { type = string }
+variable "operator_ip_ranges" { type = list(string) }
+variable "postgres_password_version" { type = number }
+variable "database_subnet_id" { type = string }
+variable "endpoints_subnet_id" { type = string }
+variable "postgres_dns_zone_id" { type = string }
+variable "blob_dns_zone_id" { type = string }
+variable "vault_dns_zone_id" { type = string }

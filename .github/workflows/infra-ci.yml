@@ -1,0 +1,35 @@
+name: Infrastructure CI
+
+# MF-071: format, validate, and test the Azure Terraform on every change.
+# The tests plan against a mocked provider, so no Azure account is used.
+
+on:
+  push:
+    branches: [main]
+    paths: ["infra/**", ".github/workflows/infra-ci.yml"]
+  pull_request:
+    paths: ["infra/**", ".github/workflows/infra-ci.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  terraform:
+    name: Validate, test, scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Validate and test
+        run: make azure-test
+
+      - name: Scan for misconfigurations
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: config
+          scan-ref: infra
+          severity: HIGH,CRITICAL
+          exit-code: "1"
